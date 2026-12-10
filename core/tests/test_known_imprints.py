@@ -81,6 +81,29 @@ class PublisherResearchRetryTests(TestCase):
         self.assertTrue(findings["retryable"])
 
     @patch("core.services.publisher_service._llm")
+    def test_wikipedia_rate_limit_is_retryable(self, mock_llm):
+        mock_llm.is_configured.return_value = True
+        findings = research_publisher_identity("Graywolf Press", self._session(429))
+        self.assertTrue(findings["retryable"])
+
+    @patch("core.services.publisher_service._llm")
+    def test_invalid_wikipedia_title_is_a_real_answer(self, mock_llm):
+        # Wikipedia rejects titles with brackets etc. with a 400; retrying would loop forever.
+        mock_llm.is_configured.return_value = True
+        findings = research_publisher_identity("Printed [by William Jaggard] for N. Butter", self._session(400))
+        self.assertFalse(findings["retryable"])
+
+    @patch("core.services.publisher_service._llm")
+    def test_slash_in_name_is_encoded(self, mock_llm):
+        mock_llm.is_configured.return_value = True
+        session = self._session(404)
+        research_publisher_identity("Poisoned Pen Press / Sourcebooks", session)
+        for call in session.get.call_args_list:
+            self.assertNotIn(" / ", call.args[0])
+            self.assertIn("%2F", call.args[0])
+        self.assertEqual(session.get.call_count, 3)
+
+    @patch("core.services.publisher_service._llm")
     def test_missing_wikipedia_page_is_a_real_answer(self, mock_llm):
         from core.services.publisher_service import research_and_update_publisher
 
