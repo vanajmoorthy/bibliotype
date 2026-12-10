@@ -218,11 +218,11 @@ def research_publisher_identity(publisher_name: str, session: requests.Session) 
         wiki_unavailable = False
 
         for term in search_terms:
-            encoded_name = quote(term)
+            encoded_name = quote(term, safe="")  # a "/" in a name would otherwise split the URL path
             wiki_api_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{encoded_name}"
             res_wiki = session.get(wiki_api_url, timeout=10)
 
-            if res_wiki.status_code not in (200, 404):
+            if res_wiki.status_code == 429 or res_wiki.status_code >= 500:
                 wiki_unavailable = True  # rate limit or outage: not evidence the page doesn't exist
             if res_wiki.status_code == 200:
                 wiki_json = res_wiki.json()
