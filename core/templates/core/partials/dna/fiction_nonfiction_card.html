@@ -31,9 +31,9 @@
             {# still carries the caveat after enrichment. The id lets the live poller update the counts / hide #}
             {# this once every book is classified (defaulted_count only ever shrinks during enrichment). #}
             <p id="fiction-coverage-note" class="mt-3 text-center text-sm text-gray-500 italic">
-                Based on {{ split.fiction_count|add:split.nonfiction_count }} of
-                {{ split.fiction_count|add:split.nonfiction_count|add:split.defaulted_count }}
-                books.{% if enrichment.pending %}
+                {% with classified=split.fiction_count|add:split.nonfiction_count %}
+                    Based on {{ classified }} of {{ classified|add:split.defaulted_count }} books.
+                {% endwith %}{% if enrichment.pending %}
                     Refresh in a few minutes for more complete data
                 {% endif %}
             </p>
