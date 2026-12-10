@@ -1,4 +1,4 @@
-"""Well-known Big 5 imprints are classified mainstream without Wikipedia or the LLM."""
+"""Publisher mainstream research: known Big 5 imprints skip the LLM; transient failures are retried."""
 
 from io import StringIO
 from unittest.mock import MagicMock, patch
@@ -51,3 +51,44 @@ class KnownImprintsCommandTests(TestCase):
         self.assertTrue(orbit.is_mainstream)
         self.assertEqual(orbit.parent.name, "Hachette Livre")
         self.assertFalse(Publisher.objects.get(name="Faber & Faber").is_mainstream)
+
+
+class PublisherResearchRetryTests(TestCase):
+    """Transient research failures leave the publisher unchecked so the next run retries it."""
+
+    def _session(self, status_code, json_body=None):
+        session = MagicMock()
+        session.get.return_value = MagicMock(status_code=status_code, json=lambda: json_body or {})
+        return session
+
+    @patch("core.services.publisher_service._llm")
+    def test_llm_failure_is_retryable_and_not_stamped(self, mock_llm):
+        from core.services.publisher_service import research_and_update_publisher
+
+        mock_llm.is_configured.return_value = True
+        mock_llm.generate_json.return_value = None
+        pub = Publisher.objects.create(name="Graywolf Press", normalized_name="graywolfpress")
+        session = self._session(200, {"extract": "An independent publisher.", "title": "Graywolf Press"})
+
+        self.assertEqual(research_and_update_publisher(pub, session), "retry")
+        pub.refresh_from_db()
+        self.assertIsNone(pub.mainstream_last_checked)
+
+    @patch("core.services.publisher_service._llm")
+    def test_wikipedia_outage_is_retryable(self, mock_llm):
+        mock_llm.is_configured.return_value = True
+        findings = research_publisher_identity("Graywolf Press", self._session(503))
+        self.assertTrue(findings["retryable"])
+
+    @patch("core.services.publisher_service._llm")
+    def test_missing_wikipedia_page_is_a_real_answer(self, mock_llm):
+        from core.services.publisher_service import research_and_update_publisher
+
+        mock_llm.is_configured.return_value = True
+        pub = Publisher.objects.create(name="Tiny Press", normalized_name="tinypress")
+
+        self.assertEqual(research_and_update_publisher(pub, self._session(404)), "no_page")
+        pub.refresh_from_db()
+        self.assertIsNotNone(pub.mainstream_last_checked)
+        self.assertFalse(pub.is_mainstream)
+        mock_llm.generate_json.assert_not_called()

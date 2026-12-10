@@ -188,14 +188,22 @@ def known_big5_parent(publisher_name: str):
 
 def research_publisher_identity(publisher_name: str, session: requests.Session) -> dict:
     """Uses Wikipedia and an LLM to determine a publisher's parent company and mainstream status."""
-    findings = {"is_mainstream": False, "parent_company_name": None, "reasoning": None, "error": None}
+    # retryable: the error was transient (quota, network, bad LLM output), so callers must not stamp the
+    # publisher as checked. A missing Wikipedia page is a real answer and isn't retryable.
+    findings = {
+        "is_mainstream": False,
+        "parent_company_name": None,
+        "reasoning": None,
+        "error": None,
+        "retryable": False,
+    }
 
     if parent := known_big5_parent(publisher_name):
         findings.update(is_mainstream=True, parent_company_name=parent, reasoning=f"Known {parent} imprint.")
         return findings
 
     if not _llm.is_configured():
-        findings["error"] = "No LLM provider API key configured."
+        findings.update(error="No LLM provider API key configured.", retryable=True)
         return findings
 
     try:
@@ -207,12 +215,15 @@ def research_publisher_identity(publisher_name: str, session: requests.Session) 
 
         context_text = ""
         found_page_title = None
+        wiki_unavailable = False
 
         for term in search_terms:
             encoded_name = quote(term)
             wiki_api_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{encoded_name}"
             res_wiki = session.get(wiki_api_url, timeout=10)
 
+            if res_wiki.status_code not in (200, 404):
+                wiki_unavailable = True  # rate limit or outage: not evidence the page doesn't exist
             if res_wiki.status_code == 200:
                 wiki_json = res_wiki.json()
                 if "extract" in wiki_json and "may refer to" not in wiki_json["extract"].lower():
@@ -223,6 +234,7 @@ def research_publisher_identity(publisher_name: str, session: requests.Session) 
 
         if not context_text:
             findings["error"] = f"Could not find a relevant Wikipedia page for '{publisher_name}'."
+            findings["retryable"] = wiki_unavailable
             return findings
 
         prompt = f"""
@@ -252,7 +264,7 @@ def research_publisher_identity(publisher_name: str, session: requests.Session) 
 
         ai_findings = _llm.generate_json(prompt)
         if ai_findings is None:
-            findings["error"] = "LLM returned no parseable response."
+            findings.update(error="LLM returned no parseable response.", retryable=True)
             return findings
 
         if "is_mainstream" in ai_findings:
@@ -263,6 +275,38 @@ def research_publisher_identity(publisher_name: str, session: requests.Session) 
             findings["reasoning"] = ai_findings["reasoning"]
 
     except Exception as e:
-        findings["error"] = f"An unexpected error occurred: {e}"
+        findings.update(error=f"An unexpected error occurred: {e}", retryable=True)
 
     return findings
+
+
+def research_and_update_publisher(publisher, session) -> str:
+    """Research one publisher and save the result. Returns "updated", "no_page" or "retry".
+
+    "retry" leaves the publisher untouched (not stamped as checked), so a quota or network
+    failure doesn't hide it from the next run for PUBLISHER_CHECK_AGE_THRESHOLD_DAYS.
+    """
+    from django.utils import timezone
+
+    from ..models import Author, Publisher
+
+    findings = research_publisher_identity(publisher.name, session)
+    if findings["error"] and findings.get("retryable"):
+        logger.warning(f"Publisher research for '{publisher.name}' will be retried: {findings['error']}")
+        return "retry"
+
+    publisher.mainstream_last_checked = timezone.now()
+    if findings["error"]:
+        publisher.save(update_fields=["mainstream_last_checked"])
+        return "no_page"
+
+    publisher.is_mainstream = findings.get("is_mainstream") is True
+    if parent_name := findings.get("parent_company_name"):
+        parent_obj, _ = Publisher.objects.get_or_create(
+            normalized_name=Author._normalize(parent_name),
+            defaults={"name": parent_name, "is_mainstream": True},
+        )
+        if parent_obj.pk != publisher.pk:
+            publisher.parent = parent_obj
+    publisher.save()
+    return "updated"

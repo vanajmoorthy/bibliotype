@@ -2,11 +2,12 @@
 
 import logging
 import time
+from collections import Counter
 
 import requests
 from celery import shared_task
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from ..models import Author, Book
@@ -15,7 +16,7 @@ from ..services.author_service import check_author_mainstream_status
 logger = logging.getLogger(__name__)
 
 # Publisher mainstream re-check: batch size per weekly run and staleness window
-PUBLISHER_CHECK_BATCH_LIMIT = 20
+PUBLISHER_CHECK_BATCH_LIMIT = 60  # weekly; ~6s each keeps the run inside CELERY_TASK_SOFT_TIME_LIMIT (600s)
 PUBLISHER_CHECK_AGE_THRESHOLD_DAYS = 90
 
 # Unmapped subjects sent to the LLM per weekly run, most common first
@@ -185,15 +186,18 @@ def enrich_book_task(self, book_id: int, user_id: int = None, upload_nonce: str 
 @shared_task(name="core.tasks.research_publisher_mainstream_task")
 def research_publisher_mainstream_task():
     """Periodic task to check unchecked publishers for mainstream status via AI research."""
-    from ..models import Author, Publisher
-    from ..services.publisher_service import research_publisher_identity
+    from ..models import Publisher
+    from ..services.publisher_service import research_and_update_publisher
 
     cutoff = timezone.now() - timezone.timedelta(days=PUBLISHER_CHECK_AGE_THRESHOLD_DAYS)
+    # Most-read publishers first: they move the most readers' Small Press Supporter scores.
     publishers_to_check = list(
         Publisher.objects.filter(
             Q(mainstream_last_checked__isnull=True) | Q(mainstream_last_checked__lt=cutoff),
             parent__isnull=True,
-        )[:PUBLISHER_CHECK_BATCH_LIMIT]
+        )
+        .annotate(book_count=Count("books"))
+        .order_by("-book_count")[:PUBLISHER_CHECK_BATCH_LIMIT]
     )
 
     if not publishers_to_check:
@@ -201,40 +205,21 @@ def research_publisher_mainstream_task():
         return 0
 
     logger.info(f"Publisher mainstream check: processing {len(publishers_to_check)} publishers")
-    updated_count = 0
+    outcomes = Counter()
 
     with requests.Session() as session:
         session.headers.update({"User-Agent": settings.EXTERNAL_API_USER_AGENT})
 
         for publisher in publishers_to_check:
             try:
-                findings = research_publisher_identity(publisher.name, session)
-
-                if findings["error"]:
-                    logger.warning(f"Publisher research error for '{publisher.name}': {findings['error']}")
-                    publisher.mainstream_last_checked = timezone.now()
-                else:
-                    is_mainstream_result = findings.get("is_mainstream")
-                    publisher.is_mainstream = is_mainstream_result if isinstance(is_mainstream_result, bool) else False
-                    publisher.mainstream_last_checked = timezone.now()
-
-                    if parent_name := findings.get("parent_company_name"):
-                        parent_obj, _ = Publisher.objects.get_or_create(
-                            normalized_name=Author._normalize(parent_name),
-                            defaults={"name": parent_name, "is_mainstream": True},
-                        )
-                        publisher.parent = parent_obj
-
-                    updated_count += 1
-
-                publisher.save()
+                outcomes[research_and_update_publisher(publisher, session)] += 1
                 time.sleep(2)
             except Exception as e:
                 logger.error(f"Error researching publisher '{publisher.name}': {e}", exc_info=True)
                 continue
 
-    logger.info(f"Publisher mainstream check complete: updated {updated_count} publishers")
-    return updated_count
+    logger.info(f"Publisher mainstream check complete: {dict(outcomes)}")
+    return outcomes["updated"]
 
 
 # name pinned: wire name must survive the package split (queued msgs + beat)

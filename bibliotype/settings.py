@@ -307,7 +307,7 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {"queue_order_strategy": "sorted"}
 # A runaway task (e.g. a huge CSV stuck in an API timeout loop) must not hold
 # the single worker forever. Soft limit raises SoftTimeLimitExceeded in-task;
 # hard limit kills the worker process. Sized for the slowest legit task
-# (research_publisher_mainstream_task: 20 publishers x LLM research).
+# (research_publisher_mainstream_task: 60 publishers x LLM research).
 CELERY_TASK_SOFT_TIME_LIMIT = 600
 CELERY_TASK_TIME_LIMIT = 900
 # Prefetch 1: don't hoard tasks (fairness across users on one worker), and at
