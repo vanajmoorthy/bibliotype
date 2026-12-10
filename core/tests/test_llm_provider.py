@@ -170,7 +170,7 @@ class PublisherAdapterTests(TestCase):
             "reasoning": "Viking is an imprint of Penguin Random House.",
         }
         with patch("core.services._llm.generate_json", return_value=llm_out):
-            findings = research_publisher_identity("Viking Press", self._wiki_session())
+            findings = research_publisher_identity("Graywolf Press", self._wiki_session())
         self.assertTrue(findings["is_mainstream"])
         self.assertEqual(findings["parent_company_name"], "Penguin Random House")
         self.assertIsNone(findings["error"])
@@ -178,13 +178,13 @@ class PublisherAdapterTests(TestCase):
     @override_settings(GROQ_API_KEY="test-groq-key", CEREBRAS_API_KEY="", GEMINI_API_KEY="")
     def test_error_when_llm_returns_none(self):
         with patch("core.services._llm.generate_json", return_value=None):
-            findings = research_publisher_identity("Viking Press", self._wiki_session())
+            findings = research_publisher_identity("Graywolf Press", self._wiki_session())
         self.assertFalse(findings["is_mainstream"])
         self.assertIsNotNone(findings["error"])
 
     @override_settings(GROQ_API_KEY="", CEREBRAS_API_KEY="", GEMINI_API_KEY="")
     def test_no_key_sets_error_before_network(self):
         session = MagicMock()
-        findings = research_publisher_identity("Viking Press", session)
+        findings = research_publisher_identity("Graywolf Press", session)
         self.assertIn("No LLM provider", findings["error"])
         session.get.assert_not_called()
