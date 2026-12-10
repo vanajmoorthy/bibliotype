@@ -41,6 +41,12 @@ ADMIN_COMMANDS = [
         "arguments": [
             {"name": "--recheck-all", "type": "flag", "label": "Recheck all", "help": "Re-research all publishers"},
             {"name": "--limit", "type": "int", "label": "Limit", "help": "Max publishers to check"},
+            {
+                "name": "--known-imprints",
+                "type": "flag",
+                "label": "Known imprints only",
+                "help": "Offline: mark publishers matching a known Big 5 imprint as mainstream",
+            },
         ],
     },
     {

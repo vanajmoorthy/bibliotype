@@ -1,4 +1,5 @@
 import logging
+import re
 from urllib.parse import quote
 
 import requests
@@ -16,9 +17,182 @@ BIG_5_PUBLISHERS = [
 ]
 
 
+# Well-known Big 5 imprints, matched on the lowercased publisher name. The Wikipedia + LLM research misses
+# many of these (Orbit, Doubleday, Bantam, Tor, Basic Books...), which made mainstream readers score as
+# Small Press Supporters. Patterns are word-anchored; ambiguous short names carry a qualifier ("ace books");
+# a trailing "*" drops the end anchor so "harper*" also covers HarperCollins and HarperPerennial.
+KNOWN_BIG5_IMPRINTS = {
+    "Penguin Random House": [
+        "penguin",
+        "random house",
+        "vintage",
+        "knopf",
+        "doubleday",
+        "bantam",
+        "ballantine",
+        "del rey",
+        "crown publish",
+        "viking",
+        "riverhead",
+        "putnam",
+        "berkley",
+        "dutton",
+        "ace books",
+        "hamish hamilton",
+        "jonathan cape",
+        "chatto",
+        "harvill",
+        "bodley head",
+        "ebury",
+        "transworld",
+        "hutchinson",
+        "puffin",
+        "ladybird",
+        "anchor books",
+        "pantheon",
+        "schocken",
+        "everyman's library",
+        "modern library",
+        "delacorte",
+        "dial press",
+        "dial books",
+        "harmony books",
+        "arrow books",
+        "corgi",
+        "fawcett",
+        "signet",
+        "plume",
+        "tarcher",
+        "portfolio",
+        "allen lane",
+        "particular books",
+        "fig tree",
+        "michael joseph",
+    ],
+    "Hachette Livre": [
+        "hachette",
+        "orbit",
+        "little, brown",
+        "little brown",
+        "grand central",
+        "basic books",
+        "hodder",
+        "headline",
+        "john murray",
+        "quercus",
+        "orion",
+        "gollancz",
+        "weidenfeld",
+        "sceptre",
+        "mulholland",
+        "redhook",
+        "yen press",
+        "piatkus",
+        "sphere books",
+        "abacus",
+        "virago",
+        "octopus",
+        "mitchell beazley",
+        "riverrun",
+        "seal press",
+        "public affairs",
+        "publicaffairs",
+        "workman",
+        "algonquin",
+        "nation books",
+        "bold type",
+    ],
+    "HarperCollins": [
+        "harper*",
+        "avon",
+        "william morrow",
+        "morrow",
+        "ecco",
+        "fourth estate",
+        "4th estate",
+        "voyager",
+        "mira books",
+        "harlequin",
+        "thomas nelson",
+        "zondervan",
+        "mariner",
+        "houghton mifflin",
+        "collins",
+        "hq books",
+        "amistad",
+        "dey street",
+        "custom house",
+        "katherine tegen",
+        "greenwillow",
+        "balzer",
+    ],
+    "Macmillan Publishers": [
+        "macmillan",
+        "tor",
+        "tordotcom",
+        "forge books",
+        "tom doherty",
+        "doherty associates",
+        "st. martin",
+        "st martin",
+        "farrar",
+        "picador",
+        "henry holt",
+        "holt paperbacks",
+        "flatiron",
+        "celadon",
+        "minotaur",
+        "pan books",
+        "feiwel",
+        "roaring brook",
+        "square fish",
+        "mantle",
+        "bluebird",
+        "swift press",
+    ],
+    "Simon & Schuster": [
+        "simon & schuster",
+        "simon and schuster",
+        "scribner",
+        "atria",
+        "gallery books",
+        "pocket books",
+        "touchstone",
+        "free press",
+        "saga press",
+        "emily bestler",
+        "threshold editions",
+        "s&s",
+    ],
+}
+_KNOWN_IMPRINT_PATTERNS = [
+    (
+        re.compile(
+            r"(?<![a-z0-9])" + re.escape(pattern.rstrip("*")) + ("" if pattern.endswith("*") else r"(?![a-z0-9])")
+        ),
+        parent,
+    )
+    for parent, patterns in KNOWN_BIG5_IMPRINTS.items()
+    for pattern in patterns
+]
+
+
+def known_big5_parent(publisher_name: str):
+    """Return the Big 5 parent if the name is a well-known imprint, else None."""
+    name = (publisher_name or "").lower()
+    for pattern, parent in _KNOWN_IMPRINT_PATTERNS:
+        if pattern.search(name):
+            return parent
+    return None
+
+
 def research_publisher_identity(publisher_name: str, session: requests.Session) -> dict:
     """Uses Wikipedia and an LLM to determine a publisher's parent company and mainstream status."""
     findings = {"is_mainstream": False, "parent_company_name": None, "reasoning": None, "error": None}
+
+    if parent := known_big5_parent(publisher_name):
+        findings.update(is_mainstream=True, parent_company_name=parent, reasoning=f"Known {parent} imprint.")
+        return findings
 
     if not _llm.is_configured():
         findings["error"] = "No LLM provider API key configured."

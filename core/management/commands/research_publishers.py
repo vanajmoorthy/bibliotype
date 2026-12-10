@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.models import Author, Publisher
-from core.services.publisher_service import research_publisher_identity
+from core.services.publisher_service import known_big5_parent, research_publisher_identity
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +20,11 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--recheck-all", action="store_true", help="Re-research all publishers.")
         parser.add_argument("--limit", type=int, default=50, help="Limit the number of publishers to check in one run.")
+        parser.add_argument(
+            "--known-imprints",
+            action="store_true",
+            help="Offline pass: mark every non-mainstream publisher that matches a known Big 5 imprint (no limit).",
+        )
 
     def _log(self, msg):
         self.stdout.write(msg)
@@ -31,6 +36,9 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        if options["known_imprints"]:
+            return self._mark_known_imprints()
+
         self._log("Starting AI-powered publisher research...")
 
         if options["recheck_all"]:
@@ -85,3 +93,19 @@ class Command(BaseCommand):
                 time.sleep(2)
 
         self._log(f"Finished. Updated {updated_count} publisher entries.")
+
+    def _mark_known_imprints(self):
+        marked = 0
+        for publisher in Publisher.objects.filter(is_mainstream=False):
+            if parent_name := known_big5_parent(publisher.name):
+                parent_obj, _ = Publisher.objects.get_or_create(
+                    normalized_name=Author._normalize(parent_name),
+                    defaults={"name": parent_name, "is_mainstream": True},
+                )
+                publisher.is_mainstream = True
+                if parent_obj.pk != publisher.pk:
+                    publisher.parent = parent_obj
+                publisher.mainstream_last_checked = timezone.now()
+                publisher.save()
+                marked += 1
+        self._log(f"Marked {marked} publishers as known Big 5 imprints. Run regenerate_dna to update reader types.")
