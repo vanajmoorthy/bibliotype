@@ -8,6 +8,7 @@ This is the final, comprehensive version incorporating extensive user feedback.
 from datetime import timedelta
 
 from .genre_data import (  # noqa: F401 — re-exported for stable import paths
+    ALIAS_EXTRA_GENRES,
     AMBIGUOUS_FICTION_GENRES,
     AMBIGUOUS_TO_NONFICTION,
     CANONICAL_GENRE_MAP,
