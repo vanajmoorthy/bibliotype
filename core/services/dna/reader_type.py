@@ -167,7 +167,8 @@ def assign_reader_type(
         mean_books_per_year = compute_books_per_year(read_df)
 
     # --- Versatile Valedictorian: count of "solid" canonical genres ---
-    # A genre is solid if it covers >= 3% of G and >= 2 books
+    # A genre is solid if it covers >= 7% of G and >= 2 books. Books carry ~3 genres each once enriched,
+    # so a 3% bar made nearly every library over 20 books "versatile" (52% of prod profiles).
     solid_genre_count = 0
     if G >= MIN_SIGNAL_BOOKS:
         from collections import Counter as _Counter
@@ -176,7 +177,7 @@ def assign_reader_type(
         for gs in book_genre_sets:
             all_genres_flat.extend(gs)
         genre_book_counts = _Counter(all_genres_flat)
-        min_books_for_solid = max(2, round(G * 0.03))
+        min_books_for_solid = max(2, round(G * 0.07))
         solid_genre_count = sum(1 for g, cnt in genre_book_counts.items() if cnt >= min_books_for_solid)
 
     # --- Compute all normalized 0-100 scores ---

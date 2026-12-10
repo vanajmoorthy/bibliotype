@@ -115,18 +115,17 @@ class ReaderTypeScoringMathTests(TestCase):
         self.assertEqual(scores["Fantasy Fanatic"], expected)
 
     def test_versatile_valedictorian_score_proportional(self):
-        """Versatile Valedictorian: 10 solid genres (between floor=6 and sat=14) → intermediate score."""
-        df = self._make_df(["Book A,Auth,read,300"] * 30)
-        # 30 books, each with a different genre combination to create 10 solid genres
-        # Each genre needs >= 2 books and >= 3% of G = 0.03*30 = 0.9 → >=1 books
+        """Versatile Valedictorian: 17 solid genres (between floor=12 and sat=22) → intermediate score."""
+        # 34 books, 2 per genre. A genre is solid at >= max(2, round(7% of 34)) = 2 books.
+        df = self._make_df(["Book A,Auth,read,300"] * 34)
+        genres = ["fantasy", "science fiction", "thriller", "horror", "romance", "biography", "history",
+                  "philosophy", "psychology", "non-fiction", "mystery", "memoir", "social science", "self-help",
+                  "nature", "travel", "poetry"]
         book_genre_sets = []
-        genres = ["fantasy", "science fiction", "thriller", "horror", "romance",
-                  "biography", "history", "philosophy", "psychology", "non-fiction"]
-        for i, genre in enumerate(genres):
-            # 3 books per genre
-            book_genre_sets.extend([{genre}] * 3)
+        for genre in genres:
+            book_genre_sets.extend([{genre}] * 2)
         _, scores = assign_reader_type(df, {}, book_genre_sets)
-        # 10 solid genres, floor=6, sat=14 → score_ramp(10, 6, 14) = round(100 * (10-6)/(14-6)) = 50
+        # score_ramp(17, 12, 22) = round(100 * (17-12)/(22-12)) = 50
         self.assertEqual(scores.get("Versatile Valedictorian", 0), 50)
 
     def test_comfort_rereader_storygraph_reread_detection(self):

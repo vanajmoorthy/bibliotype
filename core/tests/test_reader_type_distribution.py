@@ -298,20 +298,20 @@ def typed_library(reader_type, n=90, seed=0):
         return df, enriched, genre_sets
 
     elif reader_type == "Versatile Valedictorian":
-        # Need 14+ solid genres (each covering >= 3% of G and >= 2 books)
-        # With n=90 books, G=90, 3% = 2.7 → need >=3 books per genre
-        # 14 genres * 6 books each = 84 books; 6 more books with genre "literary fiction"
+        # Need 22+ solid genres (each covering >= 7% of G and >= 2 books). Real books carry ~3 genres,
+        # so each of 90 books takes 3 of 23 low-signal genres in rotation: every genre lands on ~13%
+        # of books (> 7%) while no genre-share type gets near its saturation.
         specs = []
         all_genres = [
-            "fantasy", "science fiction", "thriller", "horror", "romance",
-            "biography", "history", "philosophy", "psychology", "non-fiction",
-            "mystery", "memoir", "social science", "self-help", "nature",
+            "horror", "humorous fiction", "young adult fiction", "children's fiction", "mythology & folklore",
+            "short stories", "comics & graphic novels", "fairy tales & fables", "psychology", "science",
+            "travel", "art & music", "food & cooking", "plays & drama", "religion & spirituality",
+            "fantasy", "romance", "history", "mystery", "literary fiction", "memoir", "philosophy", "self-help",
         ]
-        for genre_idx, genre in enumerate(all_genres):
-            for j in range(6):
-                i = genre_idx * 6 + j
-                specs.append(({"title": f"Book {i}", "pages": 300, "pub_year": 2015},
-                              {genre}, {"publish_year": 2015, "publisher": _MAINSTREAM}))
+        for i in range(90):
+            genres = {all_genres[(i + k) % len(all_genres)] for k in range(3)}
+            specs.append(({"title": f"Book {i}", "pages": 300, "pub_year": 2015},
+                          genres, {"publish_year": 2015, "publisher": _MAINSTREAM}))
         return build_library(specs)
 
     else:

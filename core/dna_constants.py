@@ -188,7 +188,7 @@ READER_TYPE_THRESHOLDS = {
     "Comfort Rereader":        (0.03, 0.25),
     "Series Slayer":           (0.25, 0.70),
     "Rapacious Reader":        (25.0, 80.0),   # raw books/year, not fraction
-    "Versatile Valedictorian": (6.0, 14.0),    # raw count of solid genres
+    "Versatile Valedictorian": (12.0, 22.0),   # raw count of solid genres (>= 7% of books each)
 }
 
 # Tiebreak order: most-specific/niche first, so a rarer identity beats a broad one on exact ties
