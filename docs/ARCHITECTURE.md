@@ -1,8 +1,8 @@
-# How Bibliotype Works: A Deep Dive into the Architecture
+# How Bibliotype Works
 
-Bibliotype is a web application that takes a CSV export of your reading history from Goodreads or StoryGraph and generates a personalised "Reading DNA" dashboard. It tells you what kind of reader you are, generates poetic AI vibes for your reading taste, recommends books based on readers who share your literary DNA, and compares your habits against the community.
+Bibliotype takes a CSV export of your reading history from Goodreads or StoryGraph and turns it into a "Reading DNA" dashboard. It works out what kind of reader you are, writes a one-line AI vibe for your taste, compares your habits with the community, and recommends books from readers who share your taste.
 
-This document is a comprehensive walkthrough of every system, algorithm, and design decision that makes it work.
+This document walks through each system and the reasoning behind it. References name the file and symbol rather than line numbers, which drift; find a symbol with `grep -n "<symbol>" <file>`.
 
 ---
 
@@ -11,138 +11,92 @@ This document is a comprehensive walkthrough of every system, algorithm, and des
 1. [The Upload Pipeline](#1-the-upload-pipeline)
 2. [The DNA Analysis Engine](#2-the-dna-analysis-engine)
 3. [Reader Type Classification](#3-reader-type-classification)
-4. [Book Syncing and Normalization](#4-book-syncing-and-normalization)
+4. [Book Syncing and Normalisation](#4-book-syncing-and-normalisation)
 5. [Book Enrichment: Open Library and Google Books](#5-book-enrichment-open-library-and-google-books)
-6. [Genre Canonicalization](#6-genre-canonicalization)
+6. [The Genre System](#6-the-genre-system)
 7. [Author Mainstream Detection](#7-author-mainstream-detection)
 8. [Publisher Research](#8-publisher-research)
 9. [AI Vibe Generation](#9-ai-vibe-generation)
 10. [The Percentile Engine](#10-the-percentile-engine)
 11. [Top Books Scoring](#11-top-books-scoring)
 12. [The Recommendation Engine](#12-the-recommendation-engine)
-13. [User Similarity Algorithm](#13-user-similarity-algorithm)
+13. [User Similarity](#13-user-similarity)
 14. [Anonymous vs Authenticated Flows](#14-anonymous-vs-authenticated-flows)
-15. [The Anonymization Pipeline](#15-the-anonymization-pipeline)
-16. [Caching Architecture](#16-caching-architecture)
+15. [The Anonymisation Pipeline](#15-the-anonymisation-pipeline)
+16. [Caching](#16-caching)
 17. [Analytics and Observability](#17-analytics-and-observability)
-18. [The Frontend: Neobrutalist Design](#18-the-frontend-neobrutalist-design)
+18. [The Frontend](#18-the-frontend)
 19. [Infrastructure and Deployment](#19-infrastructure-and-deployment)
-20. [Testing Strategy](#20-testing-strategy)
+20. [Testing](#20-testing)
 
 ---
 
 ## 1. The Upload Pipeline
 
-Everything starts with a CSV file. The user drags their Goodreads or StoryGraph export onto a drop zone (or clicks to browse), and the frontend submits it as a multipart POST to `upload_view`.
+The user drops a Goodreads or StoryGraph export on the home page, and the form posts it to `upload_view` in `core/views/upload.py`.
 
 ### Validation
 
-The server performs two checks before anything else:
+Before any work is queued, the view checks:
 
-- **File extension**: Must end in `.csv`. Anything else gets a flash message and a redirect.
-- **File size**: Must be under 10MB. Goodreads exports for even prolific readers rarely exceed a few hundred kilobytes, so this is a generous ceiling that mostly protects against abuse.
+- **Extension and size**: the file must end in `.csv` and be under 10MB.
+- **Shape**: pandas reads at most 50,000 rows. More than 100 columns is rejected, and `validate_csv_columns` (`core/services/dna/csv_parser.py`) checks that the headers look like a Goodreads or StoryGraph export. An oversized file is truncated to the row cap before it is handed on.
+- **Rate limit**: anonymous uploads are limited to 5 per 10 minutes per IP. Logged-in users are instead limited by the in-flight guard below.
 
-### Branching: Authenticated vs Anonymous
-
-After validation, the flow diverges based on whether the user is logged in.
+### Authenticated vs Anonymous
 
 **Authenticated users:**
-1. Any stale `dna_data` in the Django session is cleared (so the dashboard will pull from the database, not the session).
-2. The CSV content is decoded to UTF-8 and dispatched as a Celery task: `generate_reading_dna_task.delay(csv_content, user.id)`.
-3. The task ID is saved on the user's profile as `pending_dna_task_id` so the frontend can poll for progress.
-4. The user is redirected to `/dashboard/?processing=true`, which shows a loading screen with a progress bar.
+1. An in-flight marker (`dna_task_inflight_{user_id}`, 30-minute TTL) is claimed atomically. If one already exists, the upload is refused with a "still processing" message instead of revoking the earlier task, which could leave row locks held and stall the new one.
+2. An upload nonce is stored so enrichment tasks from earlier uploads can tell they have been superseded.
+3. `generate_reading_dna_task.delay(csv_content, user.id)` is dispatched and its ID saved as `UserProfile.pending_dna_task_id`.
+4. The user is redirected to `/dashboard/?processing=true`, which shows a progress screen.
 
 **Anonymous users:**
-1. The CSV is dispatched as a Celery task with `user_id=None` and the session key: `generate_reading_dna_task.delay(csv_content, None, session_key)`.
-2. The task ID is saved in the session as `anonymous_task_id`.
-3. The user is redirected to `/task/<task_id>/`, a dedicated polling page that checks for results.
+1. The session is saved so it has a key, then `generate_reading_dna_task.delay(csv_content, None, session_key)` is dispatched.
+2. The task ID is stored in the session as `anonymous_task_id`, and `task_owner_{task_id}` in the cache binds the task to that session key so nobody else can claim the result.
+3. The user is redirected to `/task/<task_id>/`, a polling page.
 
 ### Progress Tracking
 
-The Celery task reports progress back to the frontend through Celery's result backend. Inside `generate_reading_dna_task`, a callback function is passed into the analysis engine:
+The task passes a `progress_cb` into the analysis engine, which calls `self.update_state(state="PROGRESS", meta={...})` with the current count, total and stage name ("Parsing your library", "Syncing books", "Crunching stats", "Finishing up").
 
-```python
-def progress_cb(current: int, total: int, stage: str):
-    self.update_state(state="PROGRESS", meta={
-        "current": current, "total": total, "stage": stage
-    })
-```
-
-The frontend polls every 10 seconds. The progress bar uses a tweening algorithm that smoothly animates toward the target percentage (with a 0.2 multiplier per frame), preventing the jarring jumps that come from polling at irregular intervals. If no exact percentage is available, the frontend estimates based on the stage name: "Syncing books" maps to ~60%, "Crunching stats" to ~70%, "Finishing up" to ~90%.
-
-Stages cycle through four animated headings: "Sequencing Your Bibliotype...", "Analyzing Your Reading Patterns...", "Discovering Your Literary DNA...", and "Mapping Your Book Preferences..." with scale and fade transitions every 4 seconds.
+The frontend polls every 10 seconds and tweens the bar towards the target every 300ms, so irregular polling never causes jumps. When no exact percentage is available, it uses an optimistic cap per stage (70% while syncing, 90% while crunching, 98% while finishing). A heading cycles through four messages every 4 seconds (`partials/cycling_messages.html`).
 
 ---
 
 ## 2. The DNA Analysis Engine
 
-The heart of the application is `calculate_full_dna()` in `core/services/dna/__init__.py` (with CSV parsing, currently-reading, book sync, stats, the reading vibe, reader type scoring, enrichment budget and persistence split into sibling modules in `core/services/dna/`). This function takes a CSV string and produces a large dictionary (the "DNA") containing everything the dashboard needs.
+The entry point is `calculate_full_dna()` in `core/services/dna/__init__.py`. It orchestrates sibling modules in `core/services/dna/`: `csv_parser`, `book_sync`, `currently_reading`, `reader_type`, `stats`, `vibe`, `enrichment_budget` and `persistence`. It takes a CSV string and returns a large dictionary (the "DNA", typed as `ReadingDNA` in `types.py`) holding everything the dashboard needs.
 
-### CSV Parsing
+### Parsing
 
-The CSV is loaded into a pandas DataFrame. The first filter is critical: only books on the "read" shelf are kept. Goodreads exports include "to-read", "currently-reading", and custom shelves, but DNA analysis only makes sense for books you've actually finished.
+1. The CSV is loaded into a DataFrame and `_detect_and_normalize_csv` identifies the source. StoryGraph columns are renamed to their Goodreads equivalents (`STORYGRAPH_TO_GOODREADS`), so everything downstream sees one schema.
+2. Only rows on the `read` shelf are kept. Rereads are counted first, then rows with the same title and author are deduplicated.
+3. Currently-reading books and custom shelves are extracted separately.
+4. An empty read shelf, or fewer than `MIN_BOOKS_FOR_DNA` (3) distinct books, raises `CSVValidationError` with a user-facing message.
+5. Numeric and date columns are coerced (`_coerce_columns`), with blanks becoming nulls.
 
-```python
-df = pd.read_csv(StringIO(csv_file_content))
-read_df = df[df["Exclusive Shelf"] == "read"].copy()
-```
+### Library Fingerprint
 
-If the read shelf is empty, the function raises a `ValueError` immediately.
+The engine hashes the sorted `title + author` strings with SHA256. If a returning user's library hasn't changed, the hash matches the stored `vibe_data_hash` and the LLM call is skipped (see [section 9](#9-ai-vibe-generation)).
 
-### Data Fingerprinting
+### Stages
 
-Before doing any work, the engine generates a SHA256 hash of the user's library. It sorts all `title + author` strings alphabetically, concatenates them, and hashes the result. This fingerprint is used later to determine whether the AI-generated vibe needs regenerating. If a user re-uploads the same library, the hash won't change and the expensive LLM call is skipped entirely.
+After parsing, the pipeline:
 
-```python
-book_fingerprint_list = sorted([f"{row['Title']}{row['Author']}" for _, row in read_df.iterrows()])
-fingerprint_string = "".join(book_fingerprint_list)
-new_data_hash = hashlib.sha256(fingerprint_string.encode()).hexdigest()
-```
+1. **Syncs books**: creates or updates Author, Book and UserBook rows, enriching new books inline where the time budget allows ([section 4](#4-book-syncing-and-normalisation)).
+2. **Classifies genres**: canonicalises each book's genres, resolves them on the fiction/nonfiction axis, and counts the fiction/nonfiction split ([section 6](#6-the-genre-system)).
+3. **Assigns a reader type** ([section 3](#3-reader-type-classification)).
+4. **Computes statistics**: totals, averages, books per year, and community percentiles ([section 10](#10-the-percentile-engine)).
+5. **Finds book extremes**: the most niche read (lowest `global_read_count`), the longest and shortest books.
+6. **Analyses ratings**: distribution, average, and the books where the user disagrees most with the community average.
+7. **Analyses reviews**: VADER sentiment to find the most positive and most negative review.
+8. **Computes the mainstream score**: the percentage of books by a mainstream author or from a mainstream publisher.
+9. **Reads StoryGraph moods and pace**, where present.
+10. **Attaches the reading vibe** ([section 9](#9-ai-vibe-generation)).
+11. **Persists**: for a user, top books are calculated and the DNA saved to `UserProfile`; for an anonymous visitor, it goes into `AnonymousUserSession`.
 
-### Column Preparation
-
-Several columns are coerced to their proper types: `My Rating` and `Number of Pages` become numeric (with `errors="coerce"` to handle blanks gracefully), `Date Read` becomes a datetime, and `Original Publication Year` is extracted if present. The `My Review` column is filled with empty strings where null.
-
-### The Pipeline
-
-After parsing, the function runs through these stages:
-
-1. **Book syncing** — Creates or updates Author, Book, and UserBook records in the database.
-2. **Reader type assignment**: scores the user against 19 reader archetypes (plus the Eclectic fallback).
-3. **Statistics calculation** — Total books, pages, average length, average publication year.
-4. **Community percentile calculation** — Where the user stands relative to all other users.
-5. **Genre and author analysis** — Top 10 genres (canonicalized) and top 10 authors.
-6. **Ratings analysis** — Distribution, average, controversial books.
-7. **Sentiment analysis** — VADER sentiment on reviews to find most positive/negative.
-8. **Yearly reading stats** — Books per year, average rating per year.
-9. **Mainstream score** — Percentage of books from mainstream authors/publishers.
-10. **Vibe generation** — AI-generated reading vibe (or cached version).
-11. **Top books calculation** — Top 5 books by combined rating + sentiment score.
-
-The output is a dictionary with over 20 keys. Here's the shape:
-
-```python
-{
-    "user_stats": {"total_books_read", "total_pages_read", "avg_book_length", "avg_publish_year"},
-    "bibliotype_percentiles": {...},
-    "global_averages": {...},
-    "most_niche_book": {"title", "author", "read_count"},
-    "reader_type": "Fantasy Fanatic",
-    "reader_type_explanation": "...",
-    "top_reader_types": [{"type", "score"}, ...],
-    "top_genres": [("fantasy", 42), ("thriller", 28), ...],
-    "top_authors": [("Brandon Sanderson", 8), ...],
-    "average_rating_overall": 3.87,
-    "ratings_distribution": {"1": 2, "2": 5, "3": 18, "4": 45, "5": 30},
-    "top_controversial_books": [...],
-    "most_positive_review": {...},
-    "most_negative_review": {...},
-    "stats_by_year": [{"year": 2023, "count": 42, "avg_rating": 3.9}, ...],
-    "mainstream_score_percent": 67,
-    "reading_vibe": ["dusty maps and forgotten prophecies", ...],
-    "vibe_data_hash": "a1b2c3d4...",
-}
-```
+The output dictionary has around 50 keys. The main groups are `user_stats`, `bibliotype_percentiles`, `community_averages`, `reader_type` and `top_reader_types`, `top_genres` and `top_authors`, the ratings and review fields, `stats_by_year`, `mainstream_score_percent`, `fiction_nonfiction_split`, the book extremes, currently-reading data, `reading_vibe` and `vibe_data_hash`. `ReadingDNA` in `core/services/dna/types.py` is the full schema.
 
 ---
 
@@ -152,7 +106,7 @@ Every user is assigned one of 19 reader types, or the Eclectic Reader fallback. 
 
 ### How Scoring Works
 
-Each type gets a normalised 0-100 score from `score_ramp(value, floor, saturation)`: below the floor it scores 0, at or above saturation it scores 100, and it ramps linearly in between. The `(floor, saturation)` pair for each type is in `READER_TYPE_THRESHOLDS`.
+Each type gets a 0-100 score from `score_ramp(value, floor, saturation)`: 0 below the floor, 100 at or above saturation, and linear in between. The `(floor, saturation)` pair for each type is in `READER_TYPE_THRESHOLDS`.
 
 Most signals are a share of the library, not a raw count, so a 40-book library and a 400-book library are judged on the same scale. Each signal is guarded by `MIN_SIGNAL_BOOKS` (10): if fewer than 10 books carry that signal (for example, fewer than 10 books with page counts), the types that depend on it score 0.
 
@@ -183,354 +137,293 @@ The highest score wins. If no type reaches `MIN_WINNING_SCORE` (30), the user is
 | **Versatile Valedictorian** | Number of "solid" genres, each covering at least 3% of genre-enriched books and at least 2 books. |
 | **Eclectic Reader** | Fallback when no type scores 30 or more. |
 
-Genre-based scoring uses canonicalised, axis-resolved genre sets, not raw API subjects. "Urban fantasy", "wizards" and "magic" all count towards Fantasy Fanatic because they map to the canonical "fantasy" genre.
+Genre-based types use canonical, axis-resolved genre sets, not raw API subjects, so "urban fantasy", "wizards" and "magic" all count towards Fantasy Fanatic because they map to the canonical "fantasy" genre.
 
-Each user also gets explanatory text, randomly selected from the pre-written descriptions per type in `READER_TYPE_DESCRIPTIONS`.
+Each user also gets explanatory text, picked at random from the descriptions for their type in `READER_TYPE_DESCRIPTIONS`.
 
 ---
 
-## 4. Book Syncing and Normalization
+## 4. Book Syncing and Normalisation
 
-For every book in the CSV, the engine creates or updates database records. This is where the application builds its shared knowledge base.
+For every book in the CSV, `sync_read_books` in `core/services/dna/book_sync.py` creates or updates shared database records. This is how the app builds its catalogue.
 
-### Author Normalization
+### Normalisation
 
-Author names are normalized using `Author._normalize()`: lowercased, special characters removed, whitespace stripped. "J.R.R. Tolkien" and "JRR Tolkien" both become "jrr tolkien". The system uses `get_or_create` on `normalized_name` to prevent duplicates.
+- **Authors**: `Author._normalize()` lowercases the name and strips punctuation and all whitespace, so "J.R.R. Tolkien" and "JRR Tolkien" both become `jrrtolkien`. Authors are looked up with `get_or_create` on `normalized_name`. A new author triggers `check_author_mainstream_status_task` in the background ([section 7](#7-author-mainstream-detection)).
+- **Books**: `Book._normalize_title()` also removes anything in brackets or parentheses (edition markers like "(Paperback)"). A book whose ISBN-13 is already known reuses that row; otherwise it is found or created by `(normalized_title, author)`. Different editions of the same book collapse into one row.
 
-When a new author is created, the system immediately dispatches a background task to check their mainstream status: `check_author_mainstream_status_task.delay(author.id)`. This happens asynchronously so it doesn't slow down the CSV processing.
+### Threading
 
-### Book Normalization
+Rows are processed by a `ThreadPoolExecutor` with 8 workers, each with its own database connection. PostgreSQL's row locking and the unique constraints make concurrent `get_or_create` calls on Author, Book, Genre and Publisher safe. Inline API enrichment is further capped by a process-wide semaphore of 2 concurrent calls, so a large upload can't burst Open Library or Google Books.
 
-Book titles go through a similar normalization: lowercased, brackets and parentheses removed (to strip edition markers like "(Paperback)"), special characters stripped, all whitespace removed. "The Lord of the Rings: The Fellowship of the Ring" and "the lord of the rings the fellowship of the ring" both normalize to the same string.
+### Read Counts
 
-Books use `update_or_create` keyed on `(normalized_title, author)`, ensuring that different editions of the same book by the same author don't create duplicates.
-
-### Threading Model
-
-Book processing uses a `ThreadPoolExecutor` with 8 workers, each with its own database connection. This is safe under PostgreSQL (used in both local development and production): row-level locking and the unique constraints resolve concurrent `get_or_create` calls on Author, Book, Genre and Publisher. Inline API enrichment is capped separately by a process-wide semaphore (2 concurrent calls) so uploads can't burst Open Library or Google Books past their limits.
-
-### Read Count Tracking
-
-Every time a book appears in someone's upload, its `global_read_count` is atomically incremented using Django's `F()` expression: `Book.objects.filter(pk=book.pk).update(global_read_count=F("global_read_count") + 1)`. This count powers the "Most Niche Read" feature — the book with the lowest `global_read_count` in a user's library.
+`Book.global_read_count` counts how many readers have a book, and powers "Most Niche Read". It is incremented atomically with an `F()` expression, but only once per reader: books an earlier upload from the same user or session already counted are skipped, and books dropped from a re-upload are decremented.
 
 ---
 
 ## 5. Book Enrichment: Open Library and Google Books
 
-Books uploaded via CSV arrive with minimal metadata: title, author, page count (sometimes), rating, and publication year (sometimes). The enrichment pipeline fills in the gaps using two external APIs.
+CSV rows arrive with little metadata: title, author, sometimes page count and year. `enrich_book_from_apis` in `core/services/book_enrichment_service.py` fills the gaps.
 
-### Open Library (First Pass)
+### Open Library
 
-Three endpoints are queried in sequence:
+If the book has an ISBN-13, a direct `/isbn/{isbn}.json` lookup skips the search. Otherwise `/search.json` finds the work by title and author. The work record supplies raw `subjects` (genres) and the edition record supplies page count, publisher, publish date and ISBNs. Years are pulled from free-text dates with a regex, since Open Library stores "January 1, 2005", "2005" and "c2005" alike.
 
-1. **Search** (`/search.json`): Finds the book by title and author, returning a `cover_edition_key` and `first_publish_year`.
-2. **Work** (`/[work_key].json`): Fetches the canonical work record, which contains raw `subjects` (genres).
-3. **Edition** (`/books/[edition_key].json`): Fetches edition-specific data: page count, publisher, publish date, ISBN-13, and ISBN-10.
+### Google Books
 
-The publish date is extracted from a free-text field using regex (`\d{4}`) since Open Library stores dates in inconsistent formats like "January 1, 2005" or "2005" or "c2005".
+When `GOOGLE_BOOKS_API_KEY` is set, Google Books is queried by `isbn:` or, failing that, by `intitle:` and `inauthor:`. It supplies a ratings count, average rating and `categories`.
 
-### Google Books (Second Pass)
+- **Merging**: Google Books genres and Open Library genres are merged, not one replacing the other. Google's categories lead because they are more reliable.
+- **Retry window**: `google_books_last_checked` is stamped only after a completed exchange. A book is re-checked after 24 hours, or after 30 days once it has come back incomplete three times in a row (`enrichment_retry_window` in `core/dna_constants.py`).
+- **Quota breaker**: a 429, or a 403 with a quota reason, trips a shared Redis flag that pauses all Google Books calls for an hour. Books skipped during the cooldown are left unstamped, so they are retried as soon as it lifts.
 
-If a Google Books API key is configured, a second enrichment pass runs:
+### Inline and Async Modes
 
-- **By ISBN** (preferred): `isbn:{isbn13}` query.
-- **By title/author** (fallback): `intitle:{title}+inauthor:{author}`.
+- **Inline**: during an upload, new or genre-less books are enriched inside the sync workers with `quick_mode=True` (shorter HTTP timeouts), so the first dashboard render already has real genres. A 90-second wall-clock budget (`INLINE_ENRICHMENT_BUDGET_SECONDS` in `core/services/dna/enrichment_budget.py`) caps this. The timer starts lazily, so a library that is already enriched pays nothing.
+- **Async**: books that fail inline, or arrive after the budget runs out, go to `enrich_book_task` (rate-limited to 60 per minute). Bulk runs such as seeding skip inline enrichment and use a separate low-priority queue.
 
-Google Books provides `ratingsCount`, `averageRating`, and `categories`. The categories are generally more accurate than Open Library's subjects, so when Google provides genre data, it takes priority.
-
-A `google_books_last_checked` timestamp prevents redundant API calls — once a book has been checked, it won't be re-queried unless explicitly requested.
-
-### Rate Limiting
-
-Both APIs use a `slow_down` parameter. When enabled, a `time.sleep(1.2)` is inserted after each call. This is used during batch enrichment operations (management commands) to stay within API rate limits. During normal user uploads, new or genre-less books are enriched inline with shorter timeouts (`quick_mode`) within a 90-second budget (`INLINE_ENRICHMENT_BUDGET_SECONDS`). Books that fail inline, or arrive after the budget runs out, fall back to `enrich_book_task.delay()`, which is rate-limited.
+Celery drains queues in name order: `celery` (DNA, claims, recommendations) first, then `enrichment` (interactive uploads), then `enrichment_bulk` (seeding and backfills). One big upload therefore can't hold up the next user's DNA.
 
 ---
 
-## 6. Genre Canonicalization
+## 6. The Genre System
 
-Raw genre data from APIs is messy. Open Library might tag a book with "Fiction, fantasy, epic", "Wizards", "Imaginary wars and battles", and "Middle Earth (Imaginary place)". Google Books might label it "Fiction / Fantasy / Epic". The canonicalization system maps this chaos to a clean set of about 40 canonical genres. See [`GENRES.md`](GENRES.md) for the full pipeline.
+A book's genre is never taken at face value. Raw genre strings arrive from four messy sources, and everything downstream (the fiction/nonfiction split, the top genres chart, reader types, similarity and recommendations) only ever sees a small canonical vocabulary.
 
-### The Canonical Genre Map
+### The Canonical Vocabulary
 
-`CANONICAL_GENRE_MAP` is built from `GENRE_ALIASES`, a dictionary mapping each canonical genre to a set of aliases. There are hundreds of alias entries across about 40 genres. Examples:
+The data lives in `core/genre_data.py` and is re-exported from `core/dna_constants.py`.
 
-- `"fantasy"` includes: "urban fantasy", "wizards", "dragons", "magic", "dark fantasy", "epic fantasy", "fairy tales", "mythical creatures"
-- `"science fiction"` includes: "cyberpunk", "space opera", "dystopian fiction", "robots", "time travel"
-- `"thriller"` includes: "mystery", "detective fiction", "spy stories", "assassins", "criminal investigation", "suspense"
-- `"social science"` includes: "feminist theory", "race relations", "popular culture", "current events", "anthropology"
+| Structure | What it is |
+|---|---|
+| `GENRE_ALIASES` | The source of truth: 40 canonical genres, each with a set of aliases (about 400 in total), e.g. "whodunit" maps to `mystery`. |
+| `CANONICAL_GENRE_MAP` | Derived reverse index from alias (and canonical name) to canonical genre. The lookup used everywhere. |
+| `EXCLUDED_GENRES` | About 670 junk subjects dropped before matching: Library of Congress codes, character names, fictional places, formats ("large print"), awards, and over-broad terms like "fiction". A regression test ensures no canonical name or alias is ever excluded. |
+| `GENRE_PRIORITY` | Every canonical genre, ordered from most specific to most generic. Decides which genres a book keeps. |
+| `FICTION_GENRES` / `NONFICTION_GENRES` | The classification sets. A module-load assertion guarantees every canonical genre is in exactly one. |
+| `AMBIGUOUS_FICTION_GENRES` | `classic fiction`, `young adult fiction`, `children's fiction`: fiction by default, but resolved by context (below). |
+| `STORYGRAPH_TAG_TO_GENRE` | StoryGraph user tags mapped to canonical genres. |
 
-### The Matching Algorithm
+Some alias examples: `fantasy` covers "urban fantasy", "wizards", "dragons" and "magic"; `science fiction` covers "cyberpunk", "space opera" and "time travel"; `thriller` covers "espionage", "spy stories" and "suspense"; `social science` covers "feminist theory", "race relations" and "anthropology". The old names `classics`, `young adult` and `children's literature` survive as aliases of the fiction variants, so older Genre rows never needed a migration.
 
-For each raw subject string:
+### Where Raw Genres Come From
 
-1. Check if it's in `EXCLUDED_GENRES` (~980 entries). This set filters out Library of Congress codes ("813/.54"), character names ("Harry Potter", "Frodo Baggins"), fictional places ("Narnia", "Middle Earth"), format tags ("audiobooks", "large print"), award metadata ("Hugo Award"), and extremely broad terms ("fiction", "literature", "general").
+- **Open Library subjects** go through `_clean_and_canonicalize_genres`. A subject in `EXCLUDED_GENRES` is dropped. Otherwise every alias is tried as a word-boundary regex (`\b{alias}\b`), longest first, so "science fiction" matches before "science" and "science" never matches inside "social science". The first match wins, one canonical genre per subject.
+- **Google Books categories** ("Fiction / Mystery / Cozy") go through `_canonicalize_google_books_categories`, which splits on `/` and delegates to the same cleaner. The first two segments are also tried as an exact compound alias (`"fiction / literary"`), because "Fiction / Literary" splits into two individually excluded tokens. This is an exact lookup rather than a regex search, otherwise an alias inside any segment would win.
+- **StoryGraph tags** are mapped by `STORYGRAPH_TAG_TO_GENRE` during CSV parsing, so tagged books can skip the API lookup.
+- **Goodreads shelves** (the `Bookshelves` column, not "Bookshelves with positions") are parsed by `parse_shelf_signals`. Shelf names that match a canonical genre are added to the book's genre set; the literal `fiction` and `nonfiction` shelves become tiebreaker signals only. Someone shelving "Sapiens" as `fiction` cannot override its API genres.
 
-2. Sort all aliases by length, longest first. This prevents "science" from matching before "science fiction".
+Subjects that match no alias and no exclusion are counted in the `UnmappedSubject` table so missing aliases can be found (`manage.py analyze_genres`).
 
-3. For each alias, build a word-boundary regex (`\b{alias}\b`) and test it against the subject. Word boundaries prevent partial matches — "science" won't match inside "social science".
+### Picking a Book's Genres
 
-4. On the first match, map to the canonical genre and stop. One match per subject.
+The merged set is sorted by `GENRE_PRIORITY` and cut to the top 5. If the sixth is a specific fiction genre (fantasy, science fiction, thriller, horror, historical fiction or romance), 6 are kept. The result replaces the book's `genres` M2M.
 
-### Genre Priority
+### Fiction vs Nonfiction
 
-After canonicalization, books often have too many genres. A priority list determines which survive:
+One module, `core/services/genre_classification.py`, makes the call for both counting paths, so they can't drift: upload time (`calculate_full_dna`) and the dashboard's poll-time recompute while enrichment finishes (`_compute_enrichment_stats` in `core/views/_enrichment_stats.py`).
 
-`GENRE_PRIORITY` in `core/dna_constants.py` orders every canonical genre from most specific to most generic. Fiction genres come first (fantasy, science fiction, dystopian, thriller, mystery, horror, ...), then non-fiction (biography, philosophy, psychology, history, ...), then generic and classics buckets (classic fiction, classic nonfiction, plays & drama, children's fiction, ...). Read the list in the code rather than a copy here.
+`classify_genres(canonical, shelf_fiction, shelf_nonfiction, shelf_genres)` resolves in this order:
 
-The system takes the top 5 genres by priority. There's one exception: if the 6th genre is a highly specific fiction genre (fantasy, sci-fi, thriller, horror, historical fiction, or romance), it keeps 6 genres. The rationale is that specific fiction genres carry more signal than generic non-fiction ones.
+1. Only ambiguous fiction genres plus a nonfiction genre: **nonfiction** ("A Brief History of Time" tagged `classic fiction` and `history`).
+2. Any unambiguous fiction genre: **fiction** (historical fantasy stays fiction even with `history` present).
+3. Any nonfiction genre: **nonfiction**.
+4. A `nonfiction` shelf: **nonfiction**.
+5. A `fiction` shelf, or ambiguous genres alone: **fiction**.
+6. Nothing: **None**.
+
+`count_fiction_nonfiction` turns these into three independent counts stored in `dna_data["fiction_nonfiction_split"]`: `fiction_count`, `nonfiction_count` and `defaulted_count`. Unclassifiable books are never counted as fiction; they are tracked in `defaulted_count` and left out of the pie chart, which shows "Based on X of Y books" while enrichment is still pending.
+
+### Axis-Resolved Labels
+
+The Genre table always stores the fiction default for ambiguous genres ("classic fiction", never "classic nonfiction"). The nonfiction variant exists only as an analysis-time label: `resolve_genre_labels` and `resolve_genre_names` swap ambiguous names for their nonfiction counterparts (`AMBIGUOUS_TO_NONFICTION`) when the book classifies as nonfiction. Top genres, reader types, similarity vectors and recommendation genre alignment all go through these resolvers, so they agree with the split. Reading `Genre.name` raw outside `genre_classification.py` is a bug waiting to happen.
+
+### Keeping Genres Fresh
+
+Genres on a Book row only change when it is re-enriched. After a vocabulary change, `manage.py enrich_books --process-all` re-checks every book (it also resets `google_books_last_checked` so Google Books is re-fetched). Then `manage.py regenerate_dna` rebuilds stored profiles.
+
+**LLM backfill.** Some books get no genres from either API: Google Books says only "Fiction" (excluded as too generic) and Open Library has no usable subjects. `manage.py llm_backfill_genres` sends these books, 25 at a time, through the LLM chain ([section 9](#9-ai-vibe-generation)). The model picks 1-3 genres from the canonical list or answers "unknown"; every answer is validated in code and anything off the list is dropped.
+
+- It is a dry run by default. `--apply` writes only to books that still have no genres at write time.
+- LLM-sourced genres set `Book.genres_from_llm`, so they can be audited (there is a Book admin filter) or undone. Enrichment clears the flag when real API genres replace them.
+- `--limit` and `--after-id` split the run into chunks; the summary prints the id to continue from.
+- Run `regenerate_dna` afterwards so profiles pick the new genres up.
+
+**Alias suggestions.** `suggest_genre_aliases_task` runs weekly (Sundays 04:00 UTC). It asks the LLM which canonical genre, if any, each frequent unmapped subject means, and stores the answer on the `UnmappedSubject` row for review in `analyze_genres`. Suggestions are never applied automatically: one bad alias would mislabel every book carrying that subject. A human adds good ones to `GENRE_ALIASES`.
+
+### Known Simplifications
+
+- `poetry` is classified as fiction. Neither axis fits well, and moving it would reshuffle splits for no real gain.
+- Ambiguous genres on their own (rule 5) default to fiction. A sample of such books in production was overwhelmingly novels, so returning None would trade many right answers for a few avoided wrong ones.
+- StoryGraph's `Tags` column isn't parsed for shelf-style fiction/nonfiction signals; only the tag-to-genre map applies.
 
 ---
 
 ## 7. Author Mainstream Detection
 
-The mainstream score on a user's dashboard shows what percentage of their library comes from mainstream authors and publishers. But how does the system decide who's mainstream?
+The mainstream score counts books by mainstream authors or publishers. `check_author_mainstream_status()` in `core/services/author_service.py` decides whether an author is mainstream from two numbers:
 
-### The Algorithm
+1. **Work count** from Open Library's author search.
+2. **Average monthly Wikipedia pageviews**: the last 90 days from Wikimedia's pageview API, divided by 3.
 
-For each author, two data points are collected:
+There are two paths to mainstream:
 
-1. **Work count** from Open Library's author search API — how many works are attributed to this author.
-2. **Monthly Wikipedia pageviews** — the 90-day total divided by 3, queried from Wikimedia's pageview API.
+- **Prolific and popular**: 10+ works and 2,000+ monthly views. This catches working commercial authors.
+- **Cultural icon**: 50,000+ monthly views regardless of work count. This handles the Harper Lee case: very few books, enormous cultural presence.
 
-### Two Paths to Mainstream
-
-**Path 1: Prolific and Popular.** An author with 10+ works AND 2,000+ average monthly Wikipedia pageviews is mainstream. This captures working commercial authors like Stephen King, James Patterson, or Colleen Hoover.
-
-**Path 2: Cultural Icon.** An author with 50,000+ average monthly pageviews is mainstream regardless of work count. This exists for the Harper Lee problem — authors who wrote very few books but are so culturally significant that their Wikipedia pages get enormous traffic.
-
-The result includes a human-readable reason: "Prolific author (10+ works, 2k+ views)" or "Cultural icon (50k+ avg monthly views)" or "Did not meet prolific or cultural icon thresholds".
+The result is stored with a human-readable reason.
 
 ---
 
 ## 8. Publisher Research
 
-Publisher mainstream detection is more complex because publisher names in book metadata are inconsistent. "Penguin Books", "Penguin Random House", "Penguin Classics", and "Penguin Press" are all the same parent company.
+Publisher names in metadata are inconsistent: "Penguin Books", "Penguin Classics" and "Penguin Press" all belong to the same parent. `publisher_service.BIG_5_PUBLISHERS` names the parents that count as mainstream (Penguin Random House, Hachette Livre, HarperCollins, Macmillan Publishers, Simon & Schuster). There is no hardcoded imprint list.
 
-### The Big 5
+`research_publisher_mainstream_task` runs weekly (Sundays 03:00 UTC) on up to 20 publishers that are unchecked or were last checked over 90 days ago. For each, `research_publisher_identity()`:
 
-`publisher_service.BIG_5_PUBLISHERS` names the parent companies that count as mainstream: Penguin Random House, Hachette Livre, HarperCollins, Macmillan Publishers, Simon & Schuster. There is no hardcoded imprint list; the research step below asks the LLM whether a publisher is one of these or an imprint of one.
+1. Searches Wikipedia for `"{name} (publisher)"`, `"{name} (imprint)"` and `"{name}"`, taking the first non-disambiguation summary.
+2. Asks the LLM chain ([section 9](#9-ai-vibe-generation)) whether the publisher is one of the Big 5 or an imprint of one, returning JSON with `is_mainstream`, `parent_company_name` and `reasoning`.
 
-### LLM-Assisted Research
-
-To place a publisher, the system runs a multi-step research process:
-
-1. **Wikipedia search** with three query variations: `"{name} (publisher)"`, `"{name} (imprint)"`, and just `"{name}"`. The first non-disambiguation page wins.
-
-2. **LLM analysis** of the Wikipedia summary, through the LiteLLM provider chain in `core/services/_llm.py` (Gemini first, Groq as fallback; skipped if no provider key is configured). The prompt asks the model to determine whether the publisher is one of the Big 5 or an imprint of one, and to identify the parent company. The response is structured JSON with `is_mainstream`, `parent_company_name`, and `reasoning`.
-
-This two-step approach (structured data lookup + LLM reasoning) handles edge cases that a simple lookup can't: obscure imprints, recently acquired publishers, and regional variants.
+A named parent is linked as the publisher's `parent`. Looking up the facts first and letting the LLM reason over them handles obscure imprints, acquisitions and regional variants that a fixed list would miss.
 
 ---
 
 ## 9. AI Vibe Generation
 
-The "reading vibe" is the most visible AI feature: a single witty one-line character sketch shown at the top of the dashboard, such as "the one who brings a 600-page paperback to the beach", rather than "you read a lot of fantasy".
+The reading vibe is a single witty character sketch at the top of the dashboard, such as "the one who brings a 600-page paperback to the beach".
+
+### The LLM Chain
+
+Every LLM call goes through `core/services/_llm.py`, which calls [LiteLLM](https://github.com/BerriAI/litellm) with an ordered chain of free-tier models. LiteLLM handles failover, retries and cooldowns, so one rate-limited provider doesn't take a feature down. The chain is set by the `LLM_MODELS` environment variable (default `gemini/gemini-3.5-flash-lite,gemini/gemini-3.1-flash-lite,groq/qwen/qwen3.8-27b`), with `LLM_TIMEOUT_SECONDS` (default 20) and `LLM_NUM_RETRIES` (default 1). Keys come from `GEMINI_API_KEY`, `GROQ_API_KEY` or `CEREBRAS_API_KEY`; at least one model in the chain needs a key. `generate_json()` returns `None` on any failure, and the helper strips markdown fences and stray prose from weaker models before parsing.
 
 ### The Prompt
 
-`generate_vibe_with_llm()` in `core/services/llm_service.py` sends a few-shot prompt through the LiteLLM provider chain in `core/services/_llm.py`. The chain is configured by `LLM_MODELS` (default: Gemini 3.5 Flash Lite, then Gemini 3.1 Flash Lite, then Groq qwen), and LiteLLM handles failover, retries and cooldowns. The prompt includes:
+`generate_vibe_with_llm()` in `core/services/llm_service.py` sends a few-shot prompt containing:
 
-- The user's primary reader type
-- Top 3 genres
-- Top 3 authors
-- A general "era" (classic if average publication year < 1980, modern otherwise)
-- Top self-reported moods, for StoryGraph uploads
+- the reader type
+- the top 3 genres and top 3 authors
+- a general era (classic if the average publication year is before 1980, modern otherwise)
+- the top self-reported moods, for StoryGraph uploads
 
-The model must return JSON with a `vibe_phrases` list holding exactly one lowercase sentence of 8-18 words in British English, with no book titles, author names or genre names. The prompt includes good and bad examples. If the model returns more than one phrase, only the first is kept.
+The model must return JSON with a `vibe_phrases` list holding one lowercase sentence of 8-18 words in British English, with no titles, author names or genre names. The prompt includes good and bad examples. Only the first phrase is kept.
 
-### Caching
+### Caching and Failure
 
-Vibe generation is the most expensive operation (in terms of both latency and API cost), so it's aggressively cached. The system compares the SHA256 hash of the current library against the stored `vibe_data_hash` on the user's profile. If the hashes match, the cached vibe is returned without touching the API.
+`attach_reading_vibe()` in `core/services/dna/vibe.py` reuses the stored vibe when the library fingerprint matches `vibe_data_hash` and a vibe exists. Anonymous visitors have no profile to cache against, so their vibe is always generated fresh.
 
-For anonymous users, there's no profile to cache against, so vibes are always generated fresh.
-
-### Fallback
-
-If no provider key is configured, or every model in the chain fails, or the response is malformed, `generate_vibe_with_llm()` returns `None` (failures are tracked in PostHog). The dashboard handles a missing vibe gracefully.
+If no key is configured, every model fails, or the response is malformed, the vibe is empty and the failure is tracked in PostHog. The hash is left unset in that case, so the next upload tries again rather than caching the failure. The dashboard handles a missing vibe without complaint.
 
 ---
 
 ## 10. The Percentile Engine
 
-The dashboard shows how each user compares to the community: "Your average book length is longer than 73.2% of other Bibliotype readers."
+The dashboard shows lines like "Your average book length is longer than 73% of other Bibliotype readers". The logic lives in `core/percentile_engine.py`.
 
-### Distribution Tracking
+### Distributions
 
-Rather than storing individual user statistics and computing percentiles on the fly (which would be O(n) per request), the system maintains pre-computed distributions in a singleton `AggregateAnalytics` model.
+Rather than scanning every user per request, a singleton `AggregateAnalytics` row holds histograms as JSON bucket counts:
 
-Three distributions are tracked, each as a JSON dictionary of bucket counts:
+| Metric | Bucket size |
+|---|---|
+| Average book length | 50 pages |
+| Average publication year | 10 years |
+| Total books read | 25 books |
+| Average books per year | 5 books |
 
-- **Average book length**: Buckets of 50 pages. "200-249": 15 means 15 users have an average book length between 200 and 249 pages.
-- **Average publication year**: Buckets of 10 years. "2010-2019": 45.
-- **Total books read**: Buckets of 25 books. "50-74": 22.
+`update_analytics_from_stats()` runs on every DNA generation under `select_for_update`, so concurrent workers can't lose updates. On a re-upload, the user's previous buckets are subtracted before the new ones are added, and the profile total only grows on a first upload. Averages of 0 mean "no data" and are left out.
 
-### Updating
-
-Every time a user's DNA is generated, `update_analytics_from_stats()` is called. It increments the `total_profiles_counted` and adds 1 to the appropriate bucket for each metric. This is a simple O(1) update.
-
-### Percentile Calculation
-
-The percentile formula uses the "percentage of users below" approach, with a half-bucket correction for the user's own bucket:
+### Calculation
 
 ```
-percentile = ((users_below + same_bucket_count / 2) / total_other_users) * 100
+percentile = (users_in_lower_buckets + users_in_same_bucket / 2) / total_other_users * 100
 ```
 
-The half-bucket correction assumes uniform distribution within a bucket. If 20 users are in the "200-249" bucket and you're also in that bucket, 10 of them are counted as below you.
-
-A minimum of 10 other users is required before percentiles are shown. Below that threshold, the dashboard displays a "not enough data yet" message.
+The half-bucket term assumes users are spread evenly within a bucket. For publication year the comparison is flipped, so reading older books scores higher. Percentiles need at least 10 other users; below that the dashboard shows a "not enough data yet" message. The value stored at upload time is a fallback: the dashboard recalculates fresh percentiles when it renders (cached for 10 minutes), so they never go stale.
 
 ---
 
 ## 11. Top Books Scoring
 
-Each user's top 5 books are determined by a composite score that weighs explicit ratings, review sentiment, and fallback heuristics.
+Each user's top 5 books come from a composite score in `core/services/top_books_service.py`:
 
-### The Formula
+| Component | Score |
+|---|---|
+| 5-star rating | +100 |
+| 4-star rating | +80 |
+| 1-3 star rating | rating x 15 (15, 30 or 45) |
+| Review sentiment | VADER compound score (-1 to +1) x 30, for reviews over 15 characters |
+| No rating and no review | +10 |
 
-For each book in the user's library:
-
-| Component | Score | Condition |
-|---|---|---|
-| 5-star rating | +100 | `user_rating == 5` |
-| 4-star rating | +80 | `user_rating == 4` |
-| 3-star rating | +45 | `user_rating == 3` |
-| 2-star rating | +30 | `user_rating == 2` |
-| 1-star rating | +15 | `user_rating == 1` |
-| Review sentiment | `compound * 30` | Review exists and length > 15 characters |
-| No data fallback | +10 | No rating AND no review |
-
-The sentiment score uses VADER (Valence Aware Dictionary and sEntiment Reasoner), which returns a compound score from -1.0 to +1.0. At maximum positive sentiment, a review contributes +30 points. A scathing review contributes -30.
-
-This means a 5-star book with a glowing review can score up to 130 points, while an unrated book with no review gets only 10 points. The top 5 by score are marked as `is_top_book=True` with positions 1-5.
+A 5-star book with a glowing review can reach 130; a scathing review costs up to 30. The top 5 are flagged `is_top_book=True` with positions 1-5.
 
 ---
 
 ## 12. The Recommendation Engine
 
-The recommendation system is the most algorithmically complex part of the application. It's a module of pipeline functions in `core/services/recommendation_service.py` with `get_recommendations_for_user` and `get_recommendations_for_anonymous` as the public entry points.
+`core/services/recommendation_service.py` is a pipeline of functions with two public entry points: `get_recommendations_for_user` and `get_recommendations_for_anonymous`. Both collect candidates, score them, filter for diversity and attach explanations.
 
-### Candidate Collection: Three Sources
+### Candidate Sources
 
-**Source 1: Similar Registered Users (Highest Quality)**
+1. **Similar registered users**: up to 30 users with similarity of at least 0.15 ([section 13](#13-user-similarity)). From each, books that are top books or rated 4+ are collected. Each book's weight is the similarity score, times 1.5 if it is one of that reader's top books. Anonymous visitors are only matched against public profiles.
+2. **Anonymised profiles**: a cached sample of up to 100 `AnonymizedReadingProfile` rows. Profiles above the 0.15 threshold contribute their top books at a 0.8 discount, reflecting lower confidence.
+3. **Fallbacks**: books by the user's favourite authors that aren't already saturated (weight 0.4), well-rated books from their top 3 genres (0.3), and as a last resort globally popular books, one per author (0.2).
 
-The engine finds up to 30 similar users using the similarity algorithm (described in the next section). For each similar user, it collects books that are either marked as top books OR rated 4+ stars. Each book gets a weight equal to the similarity score, with a 1.5x multiplier if it's one of the recommender's top books.
-
-**Source 2: Anonymized Profiles (Medium Quality)**
-
-Up to 100 anonymized profiles (from expired anonymous sessions) are sampled. Similarity is calculated against each, and top books from matching profiles are collected. These get a 0.8x weight multiplier, reflecting the lower confidence of anonymized data.
-
-**Source 3: Fallback Candidates**
-
-If the first two sources don't provide enough candidates:
-- Books by the user's favourite non-oversaturated authors (3 books per author, from top 5 authors with fewer than 3 books already read).
-- Highly-rated books (4.0+) from favourite genres (5 books per genre, from top 3 genres).
-
-Fallback candidates get fixed low weights (0.4 for author-based, 0.3 for genre-based).
-
-### Scoring Formula
-
-Each candidate book's final score is a composite of five factors:
+### Scoring
 
 ```
-final_score = sqrt(total_weight) + ln(recommender_count + 1) * 0.1
-            + max(0, rating - 3.5) * 0.15
+final_score = sqrt(total_weight)
+            + ln(recommender_count + 1) * 0.1
+            + max(0, avg_rating - 3.5) * 0.15
             + genre_alignment * 0.3
             + recency_factor * 0.1
+            + currently_reading_boost * 0.5
 ```
 
-**Base score** uses the square root of accumulated weight. This implements diminishing returns: two moderately similar users recommending the same book don't outweigh one highly similar user. The sublinear accumulation prevents the algorithm from being dominated by popularity.
+- **Square root of accumulated weight** gives diminishing returns: two lukewarm matches don't outweigh one strong one, and plain popularity can't dominate.
+- **Log of recommender count**: going from 1 to 2 recommenders helps more than 9 to 10.
+- **Quality**: books above 3.5 stars get a small bonus.
+- **Genre alignment** (0-1): the book's axis-resolved genres summed against the user's normalised genre weights. A book with no genres scores 0.3.
+- **Recency**: 0.15 for books up to 3 years old, 0.10 up to 10, 0.05 up to 20, nothing after. Classics aren't penalised; they just don't get the boost.
+- **Currently reading** (0-0.15): a nudge towards authors and genres the user is reading right now.
 
-**Popularity boost** uses the natural log of recommender count. Moving from 1 to 2 recommenders helps more than moving from 9 to 10.
+### Filters
 
-**Quality factor** rewards books rated above 3.5 stars. A 4.5-star book gets a 0.15 bonus; a 3.5-star book gets nothing.
+Before scoring, a candidate is dropped if the user has read it, rated it 2 stars or below, already has 3+ books from its series (series are guessed from the first significant words of the title), or its average rating is below 3.5. If the user has read 4+ books by the author, it needs at least 4.3 stars.
 
-**Genre alignment** measures how well the book's genres match the user's preferences. The user's genre weights are normalized, and the book's genres are summed against those weights. A perfect match (book has user's top genres) scores 1.0; a book with no genre data scores 0.3.
+After ranking, a diversity pass allows at most 3 books per genre and 2 per author once half the list is filled. A candidate scoring at least 80% of the top score bypasses these limits.
 
-**Recency factor** gives a small boost to newer books: 0.15 for books 0-3 years old, 0.10 for 4-10 years, 0.05 for 11-20 years, 0 for older. Classics aren't penalised; they just don't get the boost.
+### Explanations and Confidence
 
-### Quality Filters
+Each recommendation carries explanation snippets: shared books with the recommending reader, a genre match (when alignment is above 0.6), "loved by N similar readers" (3+ recommenders) and a high average rating (4.2+). Public profiles get third-person versions.
 
-Before scoring, candidates pass through five filters:
+A separate confidence value, shown as a percentage badge, is `min(max_similarity + ln(recommender_count + 1) * 0.1, 1.0)`.
 
-1. **Already read** — Excluded if in user's reading history.
-2. **Disliked** — Excluded if user rated the book 2 stars or below.
-3. **Series saturation** — Excluded if the user has 3+ books from the same series. Series are detected by splitting titles on common indicators (" book ", " vol ", "#", ":", " - ") and comparing the first 2-3 significant words.
-4. **Author saturation** — If 4+ books from the same author, only recommend if the book is rated 4.3+ stars.
-5. **Minimum quality** — Excluded if average rating is below 3.5 stars.
-
-### Diversity Filter
-
-After scoring and ranking, a diversity filter prevents monotonous recommendations:
-
-- **Max 3 books per genre** (enforced after the first 50% of results are filled).
-- **Max 2 books per author** (same enforcement point).
-- **Exception**: A book can bypass diversity constraints if its score is at least 80% of the top-scoring candidate. Exceptional recommendations override diversity rules.
-
-### Explanation Generation
-
-Each recommendation gets human-readable explanation components:
-
-- **Shared books**: "You share 7 books in common" (if from a similar user with shared books).
-- **Genre match**: "Matches your interest in Science Fiction, Fantasy" (if genre alignment > 0.6).
-- **Popularity**: "Loved by 5 similar readers" (if 3+ recommenders).
-- **Rating**: "Highly rated (4.7 stars)" (if average rating >= 4.2).
-
-### Confidence Score
-
-Separate from the final score, a confidence value tells the user how reliable the recommendation is:
-
-```
-confidence = min(max_similarity + ln(recommender_count + 1) * 0.1, 1.0)
-```
-
-This is capped at 1.0 and displayed as a percentage badge on the recommendation card.
+Recommendations for logged-in users are generated by `generate_recommendations_task` after each DNA save and stored on the profile. Anonymous recommendations are computed when the dashboard loads. Both are cached for 15 minutes.
 
 ---
 
-## 13. User Similarity Algorithm
+## 13. User Similarity
 
-The similarity system uses seven components, each measuring a different aspect of reading taste. The weights are adaptive — they shift based on available data.
+`core/services/user_similarity_service.py` compares two readers with seven components.
 
-### The Seven Components
+### Components
 
-**1. Shared Book Correlation (weight: up to 0.35)**
+| Component | Weight | How |
+|---|---|---|
+| Shared book correlation | up to 0.35 | Pearson correlation of ratings on shared books, mapped to 0-1. Needs 5+ shared rated books; the weight scales with `min(shared_rated / 20, 1)`, so small samples count for little. |
+| Book overlap (Jaccard) | 0.15, or 0.25 without correlation | Intersection over union of all book IDs. |
+| Top books overlap | 0.20 | Shared top books divided by the larger top-book set. Sharing favourites says more than sharing mediocre reads. |
+| Genre similarity | 0.15 | Cosine similarity of genre vectors, each book weighted by its rating (3 if unrated). |
+| Author similarity | 0.15 | Cosine similarity of author vectors, weighted the same way. |
+| Rating pattern | 0.08 | Cosine similarity of rating distributions: harsh raters match harsh raters. |
+| Reading era | 0.07 | Rating-weighted decade distributions, compared as `1 - Manhattan distance / 2`. |
 
-Pearson correlation on ratings for books both users have read. Requires at least 5 shared books with ratings on both sides. The correlation (ranging from -1 to +1) is normalized to 0-1 space: `(correlation + 1) / 2`.
+The weights are renormalised to sum to 1, so a pair without enough shared rated books is judged on the other six. Rating pattern and era fall back to a neutral 0.5 when either reader lacks the data.
 
-The weight scales with confidence: `0.35 * min(shared_rated_count / 20, 1.0)`. With 5 shared books, the weight is only ~0.09. At 20+ shared books, it reaches the full 0.35. This prevents small sample sizes from dominating.
+Anonymised profiles store less, so they use a simpler formula (`calculate_similarity_with_anonymized`): genre 0.30, author 0.25, top books 0.25, rating distribution 0.20.
 
-**2. Jaccard Overlap (weight: 0.15 or 0.25)**
-
-Classic set overlap: `|intersection| / |union|` of all book IDs. If correlation data is unavailable (too few shared rated books), the Jaccard weight increases from 0.15 to 0.25 to compensate.
-
-**3. Top Books Overlap (weight: 0.20)**
-
-Same as Jaccard but only on top-rated books. This captures the idea that two readers who share the same *favourite* books are more similar than two who share the same mediocre reads.
-
-**4. Genre Similarity (weight: 0.15)**
-
-Cosine similarity on genre weight vectors. Each user's genres are represented as a Counter where the weight is the user's rating of each book (or 3 if unrated). The cosine similarity measures the angle between these vectors in high-dimensional genre space.
-
-**5. Author Similarity (weight: 0.15)**
-
-Same cosine similarity approach, but on author weight vectors.
-
-**6. Rating Pattern Similarity (weight: 0.08)**
-
-Cosine similarity on rating distributions. If both users are "harsh raters" (lots of 2s and 3s) or "generous raters" (lots of 4s and 5s), this component will be high. It captures rating behaviour independent of what they read.
-
-**7. Reading Era Similarity (weight: 0.07)**
-
-Compares the decade distribution of publication years. Each user's book years are grouped into decades (2020s, 2010s, 2000s, etc.), weighted by rating, and normalized into proportions. Similarity is `1 - (Manhattan distance / 2)`. Two users who both read mostly modern books will score high here.
-
-### Adaptive Weighting
-
-If a component can't be calculated (e.g., no shared rated books for correlation, or no publication year data for era), its weight drops to zero and the remaining weights are renormalized to sum to 1.0. This ensures the final similarity score always uses whatever data is available.
-
-### Match Quality Labels
-
-The raw similarity score (0-1) maps to human-readable labels:
+### Match Labels
 
 | Score | Label |
 |---|---|
@@ -541,210 +434,124 @@ The raw similarity score (0-1) maps to human-readable labels:
 | 0.20-0.34 | Different preferences |
 | Below 0.20 | Opposite tastes |
 
-### Performance Optimizations
+The same scoring powers the compare page (`/compare/<usernames>/`, `compare_readers`), which shows pairwise similarity for 2-6 public readers.
 
-Computing similarity is expensive when comparing against hundreds of users. The system uses several optimizations:
+### Performance
 
-- **Pre-built contexts**: All user data (book IDs, ratings, genre weights, author weights, decade distributions) is pre-computed into a flat dictionary. No database queries during comparison.
-- **Bulk loading**: `_bulk_build_user_contexts(user_ids)` fetches every candidate's books with one `values_list` query and their genres with a second, then groups by user ID in Python. An anonymous session goes through the same builder (`build_session_context`), so both are scored by `find_similar_users(ctx, exclude_id)` with one formula. Candidates are ordered by shared-book count before the 500 cap.
-- **Candidate filtering**: Only users who share at least one book are considered. The candidate query (most shared books first, capped at 500) narrows the pool before any similarity computation.
+- **Pre-built contexts**: each reader's book IDs, ratings, genre and author weights and decade distribution are built once into a flat dictionary, so comparisons make no queries.
+- **Bulk loading**: `_bulk_build_user_contexts(user_ids)` loads every candidate's books in one query and their genres in a second. An anonymous session goes through `build_session_context` into the same shape, so `find_similar_users` scores both with one formula.
+- **Candidate selection**: only users with DNA who allow it (`visible_in_recommendations`) are eligible. Candidates are ordered by shared-book count and capped at 500. If that yields fewer than 60, up to 200 more eligible users are added so small libraries still get matches.
 
 ---
 
 ## 14. Anonymous vs Authenticated Flows
 
-The application supports two parallel user experiences. The key design goal is that anonymous users get a full experience without signing up, but their data is ephemeral.
-
-### Storage Differences
+Anonymous visitors get the full dashboard without signing up, but their data is temporary.
 
 | Aspect | Authenticated | Anonymous |
 |---|---|---|
-| DNA data | `UserProfile.dna_data` (JSONField, persistent) | `request.session["dna_data"]` + `AnonymousUserSession` (7-day expiry) |
-| Book records | `UserBook` rows with ratings, reviews, dates | Book IDs stored in `AnonymousUserSession.books_data` as a JSON array |
-| Top books | `UserBook.is_top_book` flag + `top_book_position` | IDs in `AnonymousUserSession.top_books_data` |
-| Recommendations | Pre-generated async, stored in `profile.recommendations_data` | Generated on-the-fly when viewing dashboard |
-| Vibe caching | Hash-based — reuses if library unchanged | Always regenerated |
+| DNA | `UserProfile.dna_data` (persistent) | `AnonymousUserSession.dna_data` and the session (7-day expiry) |
+| Library | `UserBook` rows with ratings, reviews and dates | Book IDs in `AnonymousUserSession.books_data` |
+| Top books | `UserBook.is_top_book` and `top_book_position` | IDs in `AnonymousUserSession.top_books_data` |
+| Recommendations | Generated async, stored in `recommendations_data` | Generated when the dashboard loads |
+| Vibe | Reused while the library is unchanged | Always regenerated |
 
-### The Claiming Flow
+### Claiming on Signup
 
-When an anonymous user signs up, their data needs to be transferred. This is handled by `claim_anonymous_dna_task`, a Celery task with up to 5 retries and 10-second countdown between attempts.
+If a visitor signs up while their DNA task is still running, `claim_anonymous_dna_task` (`core/tasks/dna.py`) waits for it, retrying every 10 seconds up to 90 times. It fails closed: the caller must pass the pre-login session key, and it must match the `task_owner_{task_id}` entry stored at upload, otherwise the claim is rejected. It reads the result from the `dna_result_{task_id}` cache entry, falling back to `AsyncResult`.
 
-The retry mechanism exists because the DNA generation task might still be running when the user clicks "Sign Up". The claim task checks Redis cache first (`dna_result_{task_id}`), then falls back to `AsyncResult(task_id).get()`. If neither is ready, it retries.
+If the DNA is already in the session, signup calls `claim_dna` directly. Either way, `claim_dna`:
 
-On successful claim:
-1. DNA is saved to the new `UserProfile` via `_save_dna_to_profile()`.
-2. `UserBook` records are created from the `AnonymousUserSession` — converting the flat list of book IDs into proper relational records.
-3. Top book flags are set on the corresponding `UserBook` entries.
-4. `pending_dna_task_id` is cleared.
-5. Recommendation generation is triggered asynchronously.
+1. Creates `UserBook` rows from the anonymous session's book IDs and recalculates top books.
+2. Saves the DNA to the profile, which clears `pending_dna_task_id` and dispatches recommendations.
+3. Deletes the `AnonymousUserSession`, so the nightly job doesn't turn it into a shared profile.
 
-### Session Data on Login
+### Logging In
 
-If a user generates DNA anonymously and then logs into an existing account, the `login_view` checks for `dna_data` in the session. If found and the user doesn't already have DNA, it's saved directly to their profile.
+`login()` rotates the session key, so `login_view` captures the old key first. If the session holds DNA and the account has none, it is claimed the same way.
 
 ---
 
-## 15. The Anonymization Pipeline
+## 15. The Anonymisation Pipeline
 
-Anonymous sessions expire after 7 days. Rather than simply deleting them, the system extracts useful aggregate data into permanent `AnonymizedReadingProfile` records. These profiles feed into the recommendation engine as a secondary data source.
+Anonymous sessions expire after 7 days. Instead of being deleted outright, they are distilled into permanent `AnonymizedReadingProfile` rows that feed the recommendation engine.
 
-### What's Preserved
+**Kept**: total books, reader type, genre and author distributions, average rating, average book length, average publication year, mainstream score, genre diversity count and top book IDs.
 
-- Total books read, reader type
-- Genre and author distributions (as JSON dictionaries)
-- Average rating, average book length, average publication year
-- Mainstream score, genre diversity count
-- Top book IDs
+**Discarded**: the session key, IP address and user agent, read dates, review text and the full DNA dictionary.
 
-### What's Discarded
+Sessions with fewer than 10 books are skipped, since their patterns are too thin to help.
 
-- Session key, IP address, user agent (privacy)
-- Individual book read dates and timestamps
-- Raw review text (only sentiment analysis results were used)
-- The full DNA data dictionary
-
-### Quality Gate
-
-Sessions with fewer than 10 books are not anonymized. The reading patterns from a tiny library aren't meaningful enough to help the recommendation engine, and they'd dilute the quality of anonymized profiles.
-
-### Schedule
-
-The `anonymize_expired_sessions_task` runs daily at 2:00 AM UTC via Celery Beat. It queries for sessions where `expires_at < now()` and `anonymized = False`, processes each one, marks it as anonymized, and cleans up sessions that have been anonymized for more than 30 days.
+`anonymize_expired_sessions_task` runs daily at 02:00 UTC via Celery Beat. It processes sessions past `expires_at` that haven't been anonymised, marks them, and deletes anonymised sessions more than 30 days past expiry.
 
 ---
 
-## 16. Caching Architecture
+## 16. Caching
 
-The caching strategy is multi-layered, combining Redis, database fields, and hash-based invalidation.
+### Redis
 
-### Redis Cache Layer
-
-| Key Pattern | TTL | Purpose |
+| Key | TTL | Purpose |
 |---|---|---|
-| `dna_result_{task_id}` | 1 hour | Anonymous DNA results (bridge between task completion and session retrieval) |
-| `session_key_{task_id}` | 1 hour | Maps task IDs to session keys for the claiming flow |
-| `user_recommendations_{user_id}` | 15 min | Computed recommendations |
-| `anon_recommendations_{hashed_session_key}` | 15 min | Recommendations for anonymous sessions |
-| `similar_users_{user_id}` | 30 min | User similarity results |
-| `anon_profiles_sample` | 1 hour | Sampled anonymized profiles |
-| `recommendations_pool_count` | 1 hour | Size of the eligible reader pool shown on the dashboard |
-| `community_means`, `fresh_pct_*` | 10 min | Community averages and percentiles for the dashboard |
+| `dna_result_{task_id}` | 1 hour | Anonymous DNA result, bridging task completion and the session |
+| `session_key_{task_id}`, `task_owner_{task_id}` | 1 hour | Bind a task to the session that started it |
+| `dna_task_inflight_{user_id}` | 30 min | Blocks a second concurrent upload |
+| `user_recommendations_{user_id}` | 15 min | Recommendations for a user |
+| `anon_recommendations_{hashed_session_key}` | 15 min | Recommendations for an anonymous session |
+| `similar_users_{user_id}` | 30 min | Similarity results |
+| `anon_profiles_sample` | 1 hour | Sampled anonymised profiles |
+| `recommendations_pool_count` | 1 hour | Size of the eligible reader pool |
+| `community_means`, `fresh_pct_*` | 10 min | Community averages and display-time percentiles |
+| `google_books_quota_cooldown` | 1 hour | Google Books circuit breaker |
 
-The full key registry, including the less visible sentinel keys, is in `.claude/rules/caching.md`.
+The full registry, including sentinel keys, is in [`.claude/rules/caching.md`](../.claude/rules/caching.md).
 
-### Database Cache Layer
+### Database
 
 | Field | Model | Invalidation |
 |---|---|---|
 | `dna_data` | `UserProfile` | Overwritten on re-upload |
-| `reading_vibe` + `vibe_data_hash` | `UserProfile` | Hash comparison — only regenerated when book fingerprint changes |
-| `recommendations_data` + `recommendations_generated_at` | `UserProfile` | Cleared by `_save_dna_to_profile()`, regenerated by async task |
+| `reading_vibe`, `vibe_data_hash` | `UserProfile` | Regenerated only when the library fingerprint changes |
+| `recommendations_data`, `recommendations_generated_at` | `UserProfile` | Cleared by `_save_dna_to_profile()`, refilled by the async task |
 
 ### Graceful Degradation
 
-Every Redis operation goes through `safe_cache_get()` and `safe_cache_set()`, which catch all exceptions, log a warning, and track the error via PostHog analytics. If Redis goes down, the application continues functioning — queries just run from scratch instead of hitting cache. No user-facing errors, just higher latency.
-
-```python
-def safe_cache_get(key, default=None):
-    try:
-        return cache.get(key, default)
-    except Exception as e:
-        logger.warning(f"Cache get failed for key '{key}': {e}")
-        track_redis_cache_error(operation="get", key=key, error_type=type(e).__name__)
-        return default
-```
+Every cache call goes through `safe_cache_get()`, `safe_cache_set()` and friends in `core/cache_utils.py`. They catch any exception, log a warning, report it to PostHog and return the default. If Redis goes down, the app keeps working and simply recomputes.
 
 ---
 
 ## 17. Analytics and Observability
 
-The application tracks user behaviour through PostHog (EU instance) with two custom middleware classes and event tracking calls scattered throughout views and tasks.
+Events go to PostHog (EU instance) from views and tasks through `core/analytics/events.py`.
 
-### Event Taxonomy
-
-Events use snake_case names and fall into categories:
-
-- **Upload lifecycle**: `file_upload_started`, `dna_generation_started`, `dna_generation_completed`, `dna_generation_failed`
-- **User lifecycle**: `user_signed_up` (with sources: "with_task_claim", "with_session_dna", "before_dna"), `user_logged_in`, `anonymous_dna_claimed`
-- **Display events**: `dna_displayed`, `anonymous_dna_displayed`, `public_profile_viewed`
-- **Feature events**: `recommendations_generated`, `profile_made_public`, `settings_updated`
-- **Error events**: `recommendation_error`, `redis_cache_error`, `exception`
-
-### Identity Strategy
-
-- **Authenticated users**: `str(user.id)` as the PostHog distinct ID.
-- **Anonymous users**: `session.session_key`.
-- **System events**: `"system"` (for background task errors).
-
-### Privacy
-
-All events include an `environment` property ("production" or "development") to separate dev traffic. Error messages are sanitized before sending: truncated to 500 characters, and a regex strips anything matching `(api[_-]?key|password|secret|token)\s*[:=]\s*[\w-]+`.
-
-### Middleware
-
-Pageviews are captured client-side by the PostHog JS snippet in `base.html`, not by middleware.
-
-`PostHogExceptionMiddleware` catches unhandled exceptions, but only tracks them in production. Development exceptions are left to Django's debug page.
+- **Naming**: snake_case, e.g. `file_upload_started`, `dna_generation_completed`, `user_signed_up` (with a source such as `with_task_claim` or `with_session_dna`), `anonymous_dna_claimed`, `recommendations_generated`, `vibe_generation_failed`, `redis_cache_error`.
+- **Identity**: logged-in users are identified by user ID. Anonymous visitors are identified by a hash of their session key, never the key itself, because it is a bearer credential. Background errors use `"system"`.
+- **Privacy**: every event carries an `environment` property. Error messages are truncated to 500 characters and scrubbed of anything that looks like a key, password, secret or token.
+- **Pageviews** are captured client-side by the PostHog snippet in `base.html`. `PostHogExceptionMiddleware` reports unhandled exceptions, in production only.
 
 ---
 
-## 18. The Frontend: Neobrutalist Design
+## 18. The Frontend
 
-Bibliotype uses a neobrutalist aesthetic — a design philosophy characterized by raw, bold visual elements that reject the polished minimalism of most modern web apps.
+Bibliotype is server-rendered Django templates with a neobrutalist look: bold borders, flat colours and hard offset shadows.
 
 ### Design System
 
-Every UI element follows these rules:
-
-- **Borders**: 2px solid in the text colour (`border-brand-text border-2`). No rounded corners anywhere.
-- **Shadows**: 4px offset shadows (`shadow-neo: 4px 4px 0px 0px`) that disappear on hover and shift on active (simulating a button press).
-- **Font**: VT323, a retro monospace typeface loaded as the default `--font-sans`. It gives everything a terminal/computer aesthetic.
-- **Colors**: High-saturation flat colours with no gradients. Yellow (`#fde047`), cyan (`#67e8f9`), pink (`#f9a8d4`), purple (`#c4b5fd`), green (`#86efac`), orange (`#ffa75e`).
-- **Grid background**: The page body uses a repeating linear-gradient pattern creating a subtle grid.
+- **Borders**: 2px solid in the text colour, no rounded corners.
+- **Shadows**: a 4px offset `shadow-neo`. Buttons press down rather than lift: hover shrinks the shadow halfway and click removes it.
+- **Font**: VT323, self-hosted and set as `--font-sans`.
+- **Colours**: flat, saturated brand colours (yellow, cyan, pink, purple, green, orange) defined in the Tailwind `@theme` block in `tailwind/input.css`.
 
 ### The Dashboard
 
-The dashboard is a vertical stack of cards, each with the standard border + shadow treatment:
+The dashboard is a stack of cards built from partials in `core/templates/core/partials/dna/`: the vibe banner, reader type and top traits, key stats, comparative analytics against the community, fiction/nonfiction split, most niche read and the mainstream gauge, books per year, top genres and authors, review analysis, controversial ratings, currently reading, and recommendations. While enrichment is still running, an enrichment banner shows progress and the genre cards render from the poll-time recompute.
 
-1. **Editable username** — Click to edit, powered by Alpine.js with AJAX submission.
-2. **Vibe display**: a single one-line character sketch generated by the LLM.
-3. **Reader type card** — Purple background, large type name, explanation text.
-4. **Top reader traits** — Leaderboard with gold/silver/bronze medal colours.
-5. **Key stats row** — Three-column grid: total books (yellow), total pages (pink), average rating (cyan).
-6. **Comparative analytics** — Number line visualizations comparing user stats to community averages with percentile data.
-7. **Most niche read + Mainstream gauge** — Side-by-side: the book with the lowest read count, and an animated semicircle gauge showing mainstream percentage.
-8. **Books per year chart** — Chart.js bar chart with yellow bars.
-9. **Top genres and authors** — Doughnut charts with rainbow-cycling colour palettes, plus ordered lists in coloured badges.
-10. **Review analysis** — Most positive and most negative review by VADER sentiment.
-11. **Controversial ratings** — Books where user rating differs most from Goodreads average, with number line visualizations.
-12. **Recommendations grid** — 3-column grid with confidence badges, source user information, and explanation components.
-13. **Privacy controls** — Toggle between public/private, shareable profile link.
+Profiles can be made public and shared, and share cards can be downloaded as images.
 
-### The Mainstream Gauge
+### JavaScript
 
-The mainstream gauge is the most complex frontend component. It's a semicircle with five colour zones (green to red, representing niche to mainstream), an animated needle, and a percentage display.
+There is no JavaScript build step. Alpine.js handles state and interaction (upload drag-and-drop, modals, polling, username editing) and Chart.js draws the charts; both load from a CDN. Scripts are inline in templates. This is deliberate: the app is server-rendered with small amounts of interactivity, not a single-page app.
 
-The animation uses Intersection Observer to trigger when 50% visible, then a 1000ms easing function (cosine-based) animates the needle from 0 to the target value. After the main animation completes, a continuous wiggle effect kicks in — two overlapping sine waves (`sin(timestamp / 280) * 0.4` and `sin(timestamp / 110) * 0.25`) create a subtle, organic oscillation. The wiggle intensity scales with the main animation progress, so it ramps up smoothly.
-
-### Number Line Component
-
-The number line is a reusable partial template used across comparative analytics and controversial ratings. It displays two markers (user value and comparison value) on a horizontal scale with a coloured band between them.
-
-Smart label positioning prevents overlap: labels right-align if they're past 75% of the track, left-align if before 25%, and centre otherwise. The difference band is a semi-transparent fill (40% opacity) that spans between the two markers.
-
-### Interactive Features
-
-All interactivity uses Alpine.js (loaded via CDN, no build step):
-
-- **Drag-and-drop upload**: Visual feedback on dragover, filename display, loading state.
-- **Instructions modal**: Toggle visibility, escape key to close, scroll lock on body.
-- **Progress polling**: 10-second interval, tweened progress bar, stage-based headings.
-- **Username editing**: Click-to-edit with validation (max 15 chars), AJAX save.
-- **Message dismissal**: Auto-dismiss after 8 seconds with fade transition.
-
-### No Build Step for JavaScript
-
-There are no separate JavaScript files. All JS is inline in templates or script tags. Alpine.js handles component state and DOM manipulation. Chart.js handles data visualisation. Both are loaded via CDN. This is a deliberate choice: the application is server-rendered with sprinkles of interactivity, not a single-page app.
+See [`.claude/rules/ui-and-styling.md`](../.claude/rules/ui-and-styling.md) for component patterns.
 
 ---
 
@@ -752,99 +559,51 @@ There are no separate JavaScript files. All JS is inline in templates or script 
 
 ### Local Development
 
-Running `honcho start` launches two processes from the Procfile:
-- `web`: Django development server (`python manage.py runserver`)
-- `tailwind`: CSS watcher (`pnpm run dev`) that compiles `tailwind/input.css` to `static/dist/output.css`
+`docker-compose.local.yml` runs four services: PostgreSQL 15, Redis 7, the Django dev server (with the Tailwind watcher) and a Celery worker, with the source mounted for live reload. See the README for commands. The compiled `static/dist/output.css` is gitignored; the Dockerfile builds it with `pnpm run build`.
 
-The Tailwind source file defines the custom `@theme` block with all brand colours, shadow definitions, and the VT323 font. The compiled `static/dist/output.css` is gitignored. The Dockerfile runs `pnpm run build` during the image build, so CI and production always rebuild it.
+### Production
 
-### Docker Architecture
+`docker-compose.prod.yml` runs the same four services on a DigitalOcean droplet:
 
-**Local development** uses `docker-compose.local.yml` with four services:
-- PostgreSQL 15 with healthcheck
-- Redis 7 (Alpine) with healthcheck
-- Web: Runs both Django dev server and Tailwind watcher in parallel via shell command
-- Celery worker: Waits for PostgreSQL before starting
+- **PostgreSQL and Redis** on the internal network only. Redis is capped at 100MB.
+- **Web**: Gunicorn with one `gthread` worker and 4 threads, bound to `127.0.0.1:8000` behind Nginx (SSL via Certbot).
+- **Worker**: the same image running Celery with embedded Beat (`-B`), consuming the `celery`, `enrichment` and `enrichment_bulk` queues.
+- **Static files**: collected into `./staticfiles`, shared with Nginx.
 
-**Production** uses `docker-compose.prod.yml`:
-- PostgreSQL and Redis (internal network only, no exposed ports)
-- Web: Gunicorn with one `gthread` worker and 4 threads (`--timeout 60`, `--max-requests 1000`; see `docker-compose.prod.yml` for the full command), published on `127.0.0.1:8000` with Nginx in front
-- Celery worker: Same image, runs the worker with embedded Beat (`-B`) on the `celery` and `enrichment_bulk` queues
-- Static files: Volume mount at `./staticfiles:/app/staticfiles` shared between Django (collectstatic) and Nginx
+`docker-entrypoint.sh` waits for PostgreSQL and runs migrations (the worker waits until the schema is fully migrated). In production it also runs `collectstatic` and fixes ownership for Nginx.
 
-The Docker entrypoint script (`docker-entrypoint.sh`) waits for PostgreSQL, runs migrations, and in production mode runs `collectstatic --noinput` followed by ownership and permission fixes for Nginx (`chown -R 33:33`, `chmod -R 775`).
+The droplet is provisioned with Terraform and cloud-init; see [`infra/README.md`](../infra/README.md). Host hardening is in [`docs/runbooks/vps-hardening.md`](runbooks/vps-hardening.md), and capacity planning in [`docs/SCALING.md`](SCALING.md).
 
-### Single Settings File
+### Settings
 
-Rather than separate settings files for development and production, `bibliotype/settings.py` uses environment variables to toggle behaviour:
+There is one settings file, `bibliotype/settings.py`, driven by environment variables:
 
-- `DEBUG` controls Django debug mode, Silk profiling, logging levels, and security headers.
-- `DJANGO_ENV` controls PostHog environment tagging.
-- `DATABASE_URL` selects the database via `dj-database-url`. Local development and production both use PostgreSQL; the SQLite default only applies when nothing is configured.
-- Production-only settings (`SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_PROXY_SSL_HEADER`) are enabled when `DEBUG=False`.
+- `DEBUG` defaults to False. The app refuses to boot with `DEBUG=True` unless `DJANGO_ENV` is `development`, `test` or `ci`.
+- `DJANGO_ENV=production` requires a Turnstile CAPTCHA secret, enables hashed static filenames, and tags PostHog events as production.
+- When `DEBUG` is off, HTTPS redirects, secure cookies and HSTS are enabled.
+- `DATABASE_URL` selects the database via `dj-database-url`.
+- `ENABLE_SILK` turns on Silk profiling for local use.
+
+See `.env.example` for the full list.
 
 ### CI/CD
 
-**On pull requests and pushes to main**, GitHub Actions runs the test suite inside Docker containers. It creates a `.env` with test credentials, builds the containers, waits for PostgreSQL readiness (60-second timeout), and runs `python manage.py test` inside the web container.
+GitHub Actions (`django-tests.yml`) runs the test suite in Docker on every pull request and push to `main`.
 
-**After Django CI succeeds on a push to main**, `deploy.yml` runs via `workflow_run`. It builds the Docker image for the tested commit, pushes it to Docker Hub with two tags (`:latest` and `:sha_short`), then SSH deploys to the DigitalOcean droplet. The deploy resets the checkout to that commit, pulls the image and runs plain `docker compose -f docker-compose.prod.yml up -d`, so only services whose config changed (web and worker) are recreated. It avoids `--force-recreate` because recreating Redis wiped queued tasks. It then fixes static file permissions and prunes old images. Deploys skip a commit older than the one already live.
-
-The droplet itself is provisioned with Terraform and cloud-init; see `infra/README.md`.
-
-The production stack is Nginx (with SSL via Certbot) reverse proxying to Gunicorn, with a separate Celery worker container.
-
-### The Custom Test Runner
-
-A quirk of PostgreSQL: you can't drop a database while there are active connections. Django's default test runner sometimes fails to fully disconnect before teardown, causing "database is being accessed by other users" errors.
-
-`ForceDisconnectTestRunner` in `bibliotype/runner.py` solves this with a four-step escalation:
-
-1. Close all Django connections aggressively (5 iterations with 200ms delays).
-2. Connect to the `postgres` system database and query `pg_stat_activity` for stray connections.
-3. Terminate them with `pg_terminate_backend(pid)`.
-4. Close everything one more time and proceed with normal database destruction.
+When that run succeeds on a push to `main`, `deploy.yml` builds the image for the tested commit, pushes it to Docker Hub, and deploys over SSH. The deploy resets the server checkout to that commit and runs `docker compose -f docker-compose.prod.yml up -d`, which recreates only the services whose config changed (web and worker). It deliberately avoids `--force-recreate`, because recreating Redis would drop queued tasks. A commit older than the one already live is skipped.
 
 ---
 
-## 20. Testing Strategy
+## 20. Testing
 
-### Test Organisation
+Tests live in `core/tests/` and run with `python manage.py test`.
 
-Tests live in `core/tests/` with files named by scope:
+- **Pipeline tests** (end-to-end uploads, signup and claim flows) extend `PipelineTestCase` in `core/tests/base.py`, a `TransactionTestCase`, because they run Celery tasks eagerly and need real transactions.
+- **Celery**: `@override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)` runs tasks synchronously.
+- **Cache**: a `LocMemCache` override replaces Redis.
+- **External services** are always mocked: the LLM chain, Open Library, Google Books and background dispatch. Tests stay fast, deterministic and free of API keys.
+- **Test data** is created with the ORM in `setUp()`, with no factory libraries.
 
-- `test_views_e2e.py` — End-to-end tests that exercise full user flows (upload, signup, claim).
-- `test_tasks_integration.py` — Integration tests for Celery task chains with real database operations.
-- `test_tasks_unit.py` — Unit tests for isolated task logic (reader type assignment, genre scoring).
-- `test_recommendations.py` — Recommendation engine and similarity calculation tests.
-- `test_profile_and_recommendations.py` — Profile privacy and recommendation display tests.
+Notable suites: `test_genre_canonicalization.py` (aliases, exclusion guards and the classification matrix), `test_integration.py` (Open Library and Google Books merging, inline enrichment and the budget fallback), `test_recommendations.py`, `test_percentile_engine.py` and `test_views_e2e.py`.
 
-### Key Patterns
-
-**Celery in tests**: `@override_settings(CELERY_TASK_ALWAYS_EAGER=True)` makes all Celery tasks run synchronously, avoiding the need for a running worker during tests.
-
-**Cache in tests**: `@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})` replaces Redis with an in-memory cache.
-
-**Mocking external services**: LLM calls (`generate_vibe_with_llm`), API calls (`enrich_book_from_apis`), and background tasks are always mocked. This keeps tests fast, deterministic, and free of API key requirements.
-
-**E2E tests use `TransactionTestCase`** instead of `TestCase` because the upload flow involves real Celery task execution (via eager mode) and database transactions that `TestCase`'s transaction wrapping interferes with.
-
----
-
-## Closing Thoughts
-
-Bibliotype is a project where the complexity hides behind a simple interface. The user uploads a CSV and sees a colourful dashboard. Behind that:
-
-- A CSV parsing pipeline processes free-text data with pandas.
-- Two external APIs enrich book metadata.
-- A genre canonicalization map with hundreds of aliases reduces chaos to about 40 clean categories.
-- Wikipedia and Open Library determine which authors are mainstream.
-- An LLM provider chain generates a one-line reading vibe with hash-based caching.
-- A seven-component similarity algorithm compares readers across multiple dimensions.
-- A multi-source recommendation engine with diminishing returns scoring, diversity filtering, and explanation generation suggests books.
-- A percentile engine places each user in the community distribution.
-- An anonymization pipeline preserves aggregate value from expired sessions.
-- Celery tasks orchestrate the entire flow with progress tracking and retry logic.
-- Redis caching with graceful degradation keeps things fast.
-- And a neobrutalist frontend with animated gauges and number line visualisations makes it all feel fun.
-
-Every piece exists because the data demanded it. Goodreads exports are messy, genre metadata is noisy, and reader taste is multidimensional. The architecture is a response to those realities.
+`ForceDisconnectTestRunner` in `bibliotype/runner.py` works around PostgreSQL refusing to drop a database with open connections: it closes Django's connections repeatedly, then terminates any stragglers with `pg_terminate_backend` before teardown.
