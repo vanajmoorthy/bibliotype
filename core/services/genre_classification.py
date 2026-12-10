@@ -20,6 +20,7 @@ and passes no shelf data — the defaults keep its behaviour unchanged.
 from itertools import repeat
 
 from ..dna_constants import (
+    ALIAS_EXTRA_GENRES,
     AMBIGUOUS_FICTION_GENRES,
     AMBIGUOUS_TO_NONFICTION,
     CANONICAL_GENRE_MAP,
@@ -103,6 +104,7 @@ def parse_shelf_signals(raw_bookshelves):
             shelf_nonfiction = True
         elif shelf_clean in CANONICAL_GENRE_MAP:
             shelf_genres.add(CANONICAL_GENRE_MAP[shelf_clean])
+            shelf_genres |= ALIAS_EXTRA_GENRES.get(shelf_clean, set())
     return shelf_fiction, shelf_nonfiction, frozenset(shelf_genres)
 
 

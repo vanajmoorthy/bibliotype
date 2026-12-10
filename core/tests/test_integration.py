@@ -1314,7 +1314,7 @@ class GenreAliasPrecompileTests(TestCase):
         from core.services.book_enrichment_service import _COMPILED_ALIAS_PATTERNS
 
         self.assertGreater(len(_COMPILED_ALIAS_PATTERNS), 0)
-        pattern, canonical_name = _COMPILED_ALIAS_PATTERNS[0]
+        pattern, canonical_name, _alias = _COMPILED_ALIAS_PATTERNS[0]
         self.assertIsInstance(pattern, re.Pattern)
         self.assertIsInstance(canonical_name, str)
 

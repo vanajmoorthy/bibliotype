@@ -12,6 +12,7 @@ from django.utils import timezone
 from ..analytics.events import track_external_api_call
 from ..cache_utils import safe_cache_get, safe_cache_set
 from ..dna_constants import (
+    ALIAS_EXTRA_GENRES,
     CANONICAL_GENRE_MAP,
     ENRICHMENT_MAX_INCOMPLETE_ATTEMPTS,
     EXCLUDED_GENRES,
@@ -70,7 +71,7 @@ def _redact_api_key(text):
 # `re.compile(r"\b" + re.escape(alias) + r"\b")` once per book per alias.
 # Longest aliases first so e.g. "science fiction" beats "science".
 _COMPILED_ALIAS_PATTERNS = [
-    (re.compile(r"\b" + re.escape(alias) + r"\b"), CANONICAL_GENRE_MAP[alias])
+    (re.compile(r"\b" + re.escape(alias) + r"\b"), CANONICAL_GENRE_MAP[alias], alias)
     for alias in sorted(CANONICAL_GENRE_MAP.keys(), key=len, reverse=True)
 ]
 
@@ -114,11 +115,12 @@ def _clean_and_canonicalize_genres(subjects, unmatched=None):
             continue
 
         matched = False
-        for pattern, canonical_name in _COMPILED_ALIAS_PATTERNS:
+        for pattern, canonical_name, alias in _COMPILED_ALIAS_PATTERNS:
             if pattern.search(s_lower):
                 # Double-check canonical name isn't excluded
                 if canonical_name not in EXCLUDED_GENRES:
                     canonical_genres.add(canonical_name)
+                    canonical_genres |= ALIAS_EXTRA_GENRES.get(alias, set())
                     matched = True
                     logger.debug(f"Matched '{subject}' to genre '{canonical_name}'")
                     break

@@ -6,6 +6,7 @@ Re-exported from core.dna_constants so existing imports keep working.
 GENRE_ALIASES = {
     # --- FICTION ---
     "fantasy": {
+        "romantasy",  # also implies romance, see ALIAS_EXTRA_GENRES
         # LLM-suggested from unmapped subjects, reviewed 2026-12-10
         "fairies",
         "fairies, fiction",
@@ -1594,6 +1595,9 @@ GENRE_PRIORITY = [
     "comics & graphic novels",
 ]
 
+
+# An alias maps to exactly one canonical genre; these also imply a second one.
+ALIAS_EXTRA_GENRES = {"romantasy": {"romance"}}
 
 # Create a reverse mapping for fast lookups (alias -> canonical).
 CANONICAL_GENRE_MAP = {}
