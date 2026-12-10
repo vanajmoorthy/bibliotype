@@ -34,16 +34,6 @@ docker-compose -f docker-compose.local.yml down                # Stop
 docker-compose -f docker-compose.local.yml down -v             # Stop and reset DB
 ```
 
-### Without Docker (alternative)
-
-Requires local PostgreSQL and Redis.
-
-```bash
-poetry install && pnpm install
-poetry run python manage.py migrate
-honcho start                    # Runs Django + Tailwind watcher via Procfile
-```
-
 ## Package Management
 
 **Poetry only** — never `pip install`. All commands via `poetry run` unless virtualenv is activated.
@@ -162,20 +152,21 @@ See `.env.example` for the full list including email and Turnstile CAPTCHA confi
 
 - **Tests:** GitHub Actions on push to `main` and PRs — runs in Docker
 - **Deploy:** **Automatic after Django CI passes on `main`** — `deploy.yml` runs on `workflow_run` of Django CI (success + push only), builds the Docker Hub image for the tested SHA and SSH-deploys to the DigitalOcean VPS. No manual deploy step. Merging a PR to `main` ships it about 5-10 minutes later; a red CI run on `main` blocks the deploy (re-run CI to retry). Only `web` and `worker` are recreated; Postgres and Redis keep running. Deploys skip a SHA older than the one already deployed. Code, migrations, and compose-file changes ride along; prod `.env` (secrets, `LLM_MODELS`, etc.) lives on the VPS and is edited there directly, not in the repo.
-- **Production:** Nginx (SSL/Certbot) → Gunicorn → Django + Celery worker
+- **Production:** Cloudflare → Nginx (SSL/Certbot) → Gunicorn → Django + Celery worker
 - No pre-commit hooks configured
 
 ## Docker
 
-4 containers: `db` (PostgreSQL 15), `redis` (Redis 7), `web` (Django), `worker` (Celery).
+4 containers: `db` (PostgreSQL 15), `redis` (Redis 7), `web` (Django), `worker` (Celery). Local commands are in Quick Start above. Local mounts source code for live reload; production uses Gunicorn with staticfiles served by Nginx.
 
 ```bash
-# Local
-docker-compose -f docker-compose.local.yml up --build -d
-docker-compose -f docker-compose.local.yml down -v          # Reset DB
-
 # Production
 docker compose -f docker-compose.prod.yml up -d   # no --force-recreate: recreating redis wipes queued tasks
 ```
 
-Local mounts source code for live reload. Production uses Gunicorn with staticfiles served by Nginx. Both share the same `.env` file.
+## Further docs
+
+- `docs/ARCHITECTURE.md`: how the pipeline, scoring, genres, enrichment and recommendations work
+- `docs/SCALING.md`: capacity by droplet size and when to scale up
+- `docs/runbooks/vps-hardening.md`: host steps that aren't in cloud-init yet
+- `infra/README.md`: Terraform for the droplet, firewall and bootstrap
