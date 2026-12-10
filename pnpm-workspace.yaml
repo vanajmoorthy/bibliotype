@@ -12,3 +12,7 @@ allowBuilds:
 ignoredBuiltDependencies:
   - '@parcel/watcher'
   - '@tailwindcss/oxide'
+
+# Security floors for transitive deps of the Tailwind CLI (Dependabot alerts).
+overrides:
+  source-map-js: ">=1.2.2"
