@@ -255,8 +255,8 @@ class ComputeEnrichmentProgressTests(TestCase):
 
 
 class FictionNonfictionCoverageSubtitleTests(TestCase):
-    """The card's 'Based on X of Y books' subtitle: shown only while enrichment
-    is pending AND some books were defaulted (unclassifiable)."""
+    """The card's 'Based on X of Y books' subtitle: shown whenever some books
+    were defaulted (unclassifiable); the refresh hint only while pending."""
 
     def _render(self, split, enrichment):
         from django.template.loader import render_to_string
@@ -275,12 +275,23 @@ class FictionNonfictionCoverageSubtitleTests(TestCase):
         self.assertIn("15 books", html)
         self.assertIn("Refresh in a", html)
 
-    def test_subtitle_hidden_when_enrichment_finished(self):
+    def test_subtitle_kept_without_refresh_hint_when_enrichment_finished(self):
+        """A split from a few classified books still needs the caveat once enrichment ends."""
+        html = self._render(
+            {"fiction_count": 1, "nonfiction_count": 0, "defaulted_count": 4},
+            {"pending": False},
+        )
+        self.assertIn("Based on 1 of", html)
+        self.assertIn("5 books", html)
+        self.assertNotIn("Refresh in a", html)
+
+    def test_subtitle_shown_on_public_profile_without_enrichment_context(self):
         html = self._render(
             {"fiction_count": 6, "nonfiction_count": 4, "defaulted_count": 5},
             None,
         )
-        self.assertNotIn("Based on", html)
+        self.assertIn("Based on 10 of", html)
+        self.assertNotIn("Refresh in a", html)
 
     def test_subtitle_hidden_when_nothing_defaulted(self):
         html = self._render(
