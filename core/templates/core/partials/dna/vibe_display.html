@@ -6,4 +6,10 @@
             >{{ dna.reading_vibe|first }}</span
         >
     </div>
+{% elif show_vibe_failure and not dna.vibe_data_hash %}
+    <div id="vibe-container" class="mb-6 text-center text-xl leading-9 italic md:mb-8">
+        <span class="vibe-item box-decoration-clone px-2 py-0.5 text-gray-700"
+            >We couldn't write your vibe this time. Try generating your Bibliotype again.</span
+        >
+    </div>
 {% endif %}

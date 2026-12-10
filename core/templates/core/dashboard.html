@@ -211,7 +211,7 @@
                     </span>
                 </h1>
 
-                {% include 'core/partials/dna/vibe_display.html' %}
+                {% include 'core/partials/dna/vibe_display.html' with show_vibe_failure=True %}
                 {% include 'core/partials/dna/reader_type_card.html' %}
                 {% include 'core/partials/share/share_button.html' %}
                 {% if user.is_authenticated %}
