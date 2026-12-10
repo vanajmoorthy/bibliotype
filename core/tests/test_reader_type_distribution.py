@@ -409,9 +409,11 @@ class ReaderTypeDistributionTests(TestCase):
 
         for i in range(size):
             pages = max(50, int(rng.gauss(340, 120)))
+            # ~10% pre-1970, in line with real libraries (the old 0.5 weight gave ~29%, which handed
+            # Classics Collector a moderate score in every library once Versatile stopped masking it)
             pub_year = rng.choices(
                 range(1900, current_year + 1),
-                weights=[0.5] * 70 + [1.0] * 30 + [2.0] * (current_year - 2000 + 1),
+                weights=[0.15] * 70 + [1.0] * 30 + [2.0] * (current_year - 2000 + 1),
             )[0]
             reread = rng.random() < 0.05  # 5% rereads
             read_count = 2 if reread else 1
