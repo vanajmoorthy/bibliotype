@@ -58,12 +58,8 @@ class TaskIntegrationTests(PipelineTestCase):
         user.userprofile.refresh_from_db()
         self.assertIsNotNone(user.userprofile.dna_data)
         # With a single-book library, no signal meets the MIN_SIGNAL_BOOKS=10 threshold,
-        # so the new normalized scorer returns "Eclectic Reader" (the correct fallback).
-        # (Old scorer returned "Novella Navigator" from raw additive counts on tiny libraries.)
-        self.assertIn(
-            user.userprofile.reader_type,
-            {"Novella Navigator", "Eclectic Reader", "Comfort Rereader", "Series Slayer"},
-        )
+        # so the scorer returns the small-library fallback "Budding Reader".
+        self.assertEqual(user.userprofile.reader_type, "Budding Reader")
 
     @patch("core.tasks.check_author_mainstream_status_task.apply_async")
     @patch("core.tasks.enrich_book_task.apply_async")
@@ -84,11 +80,8 @@ class TaskIntegrationTests(PipelineTestCase):
         cached_data = cache.get(f"dna_result_{task_id}")
         self.assertIsNotNone(cached_data)
         # With a single-book library, no signal meets the MIN_SIGNAL_BOOKS=10 threshold,
-        # so the new normalized scorer returns "Eclectic Reader" (the correct fallback).
-        self.assertIn(
-            cached_data["reader_type"],
-            {"Novella Navigator", "Eclectic Reader", "Comfort Rereader", "Series Slayer"},
-        )
+        # so the scorer returns the small-library fallback "Budding Reader".
+        self.assertEqual(cached_data["reader_type"], "Budding Reader")
 
     @patch("core.tasks.generate_recommendations_task.delay")
     @patch("core.tasks.dna.AsyncResult")

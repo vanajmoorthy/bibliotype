@@ -4,7 +4,7 @@ Validation harness for the normalized reader-type scorer.
 Nature Nut Case and Social Savant were retired (they never won the realistic
 corpus); their genres now feed Non-Fiction Ninja. Author Loyalist (largest
 single-author share) was added in their place — 19 active types plus the
-Eclectic Reader fallback.
+Eclectic Reader fallback (10+ books) and Budding Reader fallback (under 10).
 
 Tests use assign_reader_type directly — no DB, no mocks, pure function.
 """
@@ -21,8 +21,8 @@ from django.test import TestCase
 from core.dna_constants import (
     MIN_SIGNAL_BOOKS,
     MIN_WINNING_SCORE,
-    READER_TYPE_TIEBREAK_ORDER,
     READER_TYPE_THRESHOLDS,
+    READER_TYPE_TIEBREAK_ORDER,
     score_ramp,
 )
 from core.services.dna.reader_type import assign_reader_type
@@ -519,19 +519,43 @@ class ReaderTypeRapaciousNoShortCircuitTests(TestCase):
 
 
 class ReaderTypeEclecticFallbackTests(TestCase):
-    """Test 5: Eclectic fallback and empty-df handling."""
+    """Test 5: Eclectic / Budding fallbacks and empty-df handling."""
 
     def test_eclectic_fallback_flat_library(self):
-        """Flat low-signal library (every signal below floor) → Eclectic Reader."""
-        # 5 books with no genre, neutral pages, neutral years, no rereads
+        """Flat low-signal library of 10+ books (every signal below floor) → Eclectic Reader."""
+        # 12 books with no genre, neutral pages, neutral years, no rereads
         specs = [(
             {"title": f"Book {i}", "pages": 300, "pub_year": 2015},
             set(),
             {"publish_year": 2015, "publisher": _MAINSTREAM},
-        ) for i in range(5)]
+        ) for i in range(12)]
         df, enriched, genre_sets = build_library(specs)
         winner, _ = assign_reader_type(df, enriched, genre_sets)
         self.assertEqual(winner, "Eclectic Reader")
+
+    def test_small_library_is_budding_reader(self):
+        """Below MIN_SIGNAL_BOOKS no signal can fire, so the fallback is Budding Reader, not
+        Eclectic Reader (which would claim a balanced taste we never measured)."""
+        # 5 fantasy books: a clear lean, but too few books to score any type
+        specs = [(
+            {"title": f"Fantasy {i}", "pages": 400, "pub_year": 2015},
+            {"fantasy"},
+            {"publish_year": 2015, "publisher": _MAINSTREAM},
+        ) for i in range(5)]
+        df, enriched, genre_sets = build_library(specs)
+        winner, _ = assign_reader_type(df, enriched, genre_sets)
+        self.assertEqual(winner, "Budding Reader")
+
+    def test_library_just_below_signal_threshold_is_budding_reader(self):
+        """MIN_SIGNAL_BOOKS - 1 books is still Budding Reader."""
+        specs = [(
+            {"title": f"Book {i}", "pages": 300, "pub_year": 2015},
+            set(),
+            {"publish_year": 2015, "publisher": _MAINSTREAM},
+        ) for i in range(MIN_SIGNAL_BOOKS - 1)]
+        df, enriched, genre_sets = build_library(specs)
+        winner, _ = assign_reader_type(df, enriched, genre_sets)
+        self.assertEqual(winner, "Budding Reader")
 
     def test_empty_df_returns_not_enough_data(self):
         """Empty DataFrame returns 'Not enough data'."""

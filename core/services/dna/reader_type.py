@@ -53,6 +53,18 @@ def compute_books_per_year(read_df):
     return dated_reads_count / distinct_years
 
 
+def fallback_reader_type(library_size):
+    """Return the type for a library where no reader type reaches MIN_WINNING_SCORE.
+
+    Below MIN_SIGNAL_BOOKS every signal is gated off, so a small library can't
+    win any type. Calling it "Eclectic" would claim a balanced, wide-ranging
+    taste we never measured, so it gets the honest "Budding Reader" instead.
+    """
+    if library_size < MIN_SIGNAL_BOOKS:
+        return "Budding Reader"
+    return "Eclectic Reader"
+
+
 def assign_reader_type(
     read_df, enriched_data, book_genre_sets, reread_count_override=None, books_per_year_override=None
 ):
@@ -255,7 +267,7 @@ def assign_reader_type(
 
     # --- Winner selection ---
     if not scores or scores.most_common(1)[0][1] < MIN_WINNING_SCORE:
-        return "Eclectic Reader", scores
+        return fallback_reader_type(L), scores
 
     top_score = scores.most_common(1)[0][1]
     tied = [t for t, s in scores.items() if s == top_score]

@@ -102,7 +102,7 @@ The output dictionary has around 50 keys. The main groups are `user_stats`, `bib
 
 ## 3. Reader Type Classification
 
-Every user is assigned one of 19 reader types, or the Eclectic Reader fallback. Scoring lives in `assign_reader_type()` in `core/services/dna/reader_type.py`; thresholds, tiebreak order and descriptions live in `core/dna_constants.py`.
+Every user is assigned one of 19 reader types, or one of two fallbacks: Eclectic Reader or Budding Reader. Scoring lives in `assign_reader_type()` in `core/services/dna/reader_type.py`; thresholds, tiebreak order and descriptions live in `core/dna_constants.py`.
 
 ### How Scoring Works
 
@@ -110,7 +110,7 @@ Each type gets a 0-100 score from `score_ramp(value, floor, saturation)`: 0 belo
 
 Most signals are a share of the library, not a raw count, so a 40-book library and a 400-book library are judged on the same scale. Each signal is guarded by `MIN_SIGNAL_BOOKS` (10): if fewer than 10 books carry that signal (for example, fewer than 10 books with page counts), the types that depend on it score 0.
 
-The highest score wins. If no type reaches `MIN_WINNING_SCORE` (30), the user is an **Eclectic Reader**. Exact ties are broken by `READER_TYPE_TIEBREAK_ORDER`, which puts the rarer, more specific types first.
+The highest score wins. If no type reaches `MIN_WINNING_SCORE` (30), the user is an **Eclectic Reader**, or a **Budding Reader** when the library has fewer than `MIN_SIGNAL_BOOKS` books (every signal is gated off below that, so calling a small library eclectic would be a guess). Exact ties are broken by `READER_TYPE_TIEBREAK_ORDER`, which puts the rarer, more specific types first.
 
 ### The Reader Types
 
@@ -135,7 +135,8 @@ The highest score wins. If no type reaches `MIN_WINNING_SCORE` (30), the user is
 | **Series Slayer** | Share of titles with Goodreads series notation, e.g. "(Series, #2)". Not earnable from StoryGraph uploads. |
 | **Rapacious Reader** | Average books read per year (a raw rate, not a share). |
 | **Versatile Valedictorian** | Number of "solid" genres, each covering at least 3% of genre-enriched books and at least 2 books. |
-| **Eclectic Reader** | Fallback when no type scores 30 or more. |
+| **Eclectic Reader** | Fallback when no type scores 30 or more in a library of 10+ books. |
+| **Budding Reader** | Fallback for libraries under 10 books, where no signal can fire yet. |
 
 Genre-based types use canonical, axis-resolved genre sets, not raw API subjects, so "urban fantasy", "wizards" and "magic" all count towards Fantasy Fanatic because they map to the canonical "fantasy" genre.
 
