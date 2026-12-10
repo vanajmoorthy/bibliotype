@@ -107,6 +107,28 @@ class ProfilePrivacyTestCase(TestCase):
             self.assertContains(response, "This profile doesn't exist or is private.", status_code=404)
         self.assertEqual(private_response.content, missing_response.content)
 
+    def test_public_profile_without_dna_is_indistinguishable_from_nonexistent(self):
+        """An existing public user with no Bibliotype gets the same generic 404 as a nonexistent user"""
+        empty_user = User.objects.create_user(username="empty_user", email="empty@test.com", password="testpass123")
+        empty_user.userprofile.is_public = True
+        empty_user.userprofile.save()
+
+        empty_response = self.client.get(reverse("core:public_profile", kwargs={"username": "empty_user"}))
+        missing_response = self.client.get(reverse("core:public_profile", kwargs={"username": "does_not_exist_xyz"}))
+        self.assertEqual(empty_response.status_code, 404)
+        self.assertTemplateUsed(empty_response, "core/404.html")
+        self.assertTemplateNotUsed(empty_response, "core/public_profile.html")
+        self.assertNotContains(empty_response, "No Bibliotype Found", status_code=404)
+        self.assertNotContains(empty_response, "empty_user", status_code=404)
+        self.assertEqual(empty_response.content, missing_response.content)
+
+    def test_owner_without_dna_is_redirected_to_upload(self):
+        """The owner of an empty profile is sent to the upload page instead of a 404"""
+        User.objects.create_user(username="empty_owner", email="emptyowner@test.com", password="testpass123")
+        self.client.login(username="empty_owner", password="testpass123")
+        response = self.client.get(reverse("core:public_profile", kwargs={"username": "empty_owner"}))
+        self.assertRedirects(response, reverse("core:home"))
+
 
 @override_settings(
     CELERY_TASK_ALWAYS_EAGER=True,
