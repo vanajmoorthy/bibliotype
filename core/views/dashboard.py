@@ -210,7 +210,16 @@ def public_profile_view(request, username):
         # Check privacy: only show if public OR if user is viewing their own profile
         # Render the same generic 404 as a nonexistent user so the two cases are
         # indistinguishable — a distinct "private" response would confirm the account exists
-        if not profile.is_public and (not request.user.is_authenticated or request.user != profile_user):
+        is_owner = request.user.is_authenticated and request.user == profile_user
+        if not profile.is_public and not is_owner:
+            return render(request, "core/404.html", {"profile_page": True}, status=404)
+
+        # No Bibliotype yet: owners are sent to upload one; everyone else gets the same
+        # generic 404 as a nonexistent user so the page doesn't reveal which usernames exist
+        if not profile.dna_data:
+            if is_owner:
+                messages.info(request, "First, upload your library file to generate your Bibliotype!")
+                return redirect("core:home")
             return render(request, "core/404.html", {"profile_page": True}, status=404)
 
         display_name = profile_user.first_name if profile_user.first_name else profile_user.username
@@ -253,7 +262,7 @@ def public_profile_view(request, username):
             profile_username=profile_user.username,
             profile_user_id=profile_user.id,
             viewer_is_authenticated=request.user.is_authenticated,
-            viewer_is_owner=request.user.is_authenticated and request.user == profile_user,
+            viewer_is_owner=is_owner,
             viewer_user_id=request.user.id if request.user.is_authenticated else None,
             viewer_session_id=request.session.session_key if not request.user.is_authenticated else None,
             profile_reader_type=profile.reader_type or profile_dna.get("reader_type"),
