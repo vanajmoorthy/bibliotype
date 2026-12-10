@@ -9,7 +9,6 @@ GENRE_ALIASES = {
         # LLM-suggested from unmapped subjects, reviewed 2026-12-10
         "fairies",
         "fairies, fiction",
-        "romantasy",
         "fantasy fiction",
         "epic fantasy",
         "high fantasy",
