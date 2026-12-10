@@ -110,7 +110,7 @@ class LLMTimeoutTests(TestCase):
         session.get.return_value = MagicMock(
             status_code=200, json=lambda: {"extract": "An imprint.", "title": "Viking"}
         )
-        research_publisher_identity("Viking Press", session)
+        research_publisher_identity("Graywolf Press", session)
         self.assertEqual(mock_completion.call_args.kwargs["timeout"], 30)
 
 
