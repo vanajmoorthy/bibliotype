@@ -103,6 +103,7 @@ class Command(BaseCommand):
             from core.dna_constants import MIN_WINNING_SCORE as _MIN_WIN
             from core.dna_constants import READER_TYPE_TIEBREAK_ORDER as _TIEBREAK
             from core.services.dna.reader_type import assign_reader_type as _assign_reader_type
+            from core.services.dna.reader_type import fallback_reader_type as _fallback_reader_type
 
             rows = []
             book_genre_sets_regen = []
@@ -156,7 +157,7 @@ class Command(BaseCommand):
 
                 new_reader_type = min(tied, key=_tiebreak_key)
             else:
-                new_reader_type = "Eclectic Reader"
+                new_reader_type = _fallback_reader_type(len(regen_df))
 
             new_top_types = [{"type": t, "score": s} for t, s in scores.most_common(3) if s > 0]
 

@@ -148,6 +148,9 @@ READER_TYPE_DESCRIPTIONS = {
     "Eclectic Reader": [
         "Your reading habits are balanced and wide-ranging, with no single trait dominating the others. You are a true eclectic reader!",
     ],
+    "Budding Reader": [
+        "You're just getting started. With fewer than 10 books on your shelf, we can't pin down your reading type yet. Add more books and upload again to see which type you grow into.",
+    ],
 }
 
 
@@ -235,6 +238,7 @@ READER_TYPE_COLORS = {
     "Author Loyalist":         "green",
     "Self Help Scholar":       "green",
     "Small Press Supporter":   "green",
+    "Budding Reader":          "green",
 }
 
 

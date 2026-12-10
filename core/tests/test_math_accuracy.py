@@ -25,7 +25,6 @@ from core.services.dna import (
     assign_reader_type,
 )
 
-
 # ────────────────────────────────────────────
 # Reader type scoring math
 # ────────────────────────────────────────────
@@ -235,10 +234,16 @@ class ReaderTypeScoringMathTests(TestCase):
         self.assertGreater(scores.get("Small Press Supporter", 0), 0)
 
     def test_eclectic_reader_returned_when_all_low_scores(self):
-        """When no reader type reaches MIN_WINNING_SCORE, returns Eclectic Reader."""
-        df = self._make_df(["Book A,Auth,read,300"])
+        """When a 10+ book library has no type reaching MIN_WINNING_SCORE, returns Eclectic Reader."""
+        df = self._make_df([f"Book {i},Auth {i},read,300" for i in range(12)])
         reader_type, _ = assign_reader_type(df, {}, [])
         self.assertEqual(reader_type, "Eclectic Reader")
+
+    def test_budding_reader_returned_for_small_library(self):
+        """Below MIN_SIGNAL_BOOKS no type can score, so the fallback is Budding Reader."""
+        df = self._make_df([f"Book {i},Auth {i},read,300" for i in range(5)])
+        reader_type, _ = assign_reader_type(df, {}, [{"fantasy"}] * 5)
+        self.assertEqual(reader_type, "Budding Reader")
 
     def test_not_enough_data_for_empty_df(self):
         """Empty dataframe returns 'Not enough data'."""
@@ -358,7 +363,7 @@ class ReaderTypeDescriptionsTests(TestCase):
         from core.dna_constants import READER_TYPE_TIEBREAK_ORDER
 
         # All 19 active types in tiebreak order plus the fallbacks
-        scored_types = set(READER_TYPE_TIEBREAK_ORDER) | {"Eclectic Reader"}
+        scored_types = set(READER_TYPE_TIEBREAK_ORDER) | {"Eclectic Reader", "Budding Reader"}
         missing = scored_types - set(READER_TYPE_DESCRIPTIONS.keys())
         self.assertEqual(missing, set(), f"Reader types with no descriptions: {missing}")
 

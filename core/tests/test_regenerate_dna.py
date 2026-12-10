@@ -76,6 +76,9 @@ class RegenerateDnaCarryForwardTests(TestCase):
         self.assertNotIn("Comfort Rereader", profile.dna_data["reader_type_scores"])
         self.assertNotIn("Series Slayer", profile.dna_data["reader_type_scores"])
         self.assertNotEqual(profile.dna_data["reader_type"], "Comfort Rereader")
+        # Under MIN_SIGNAL_BOOKS the fallback is Budding Reader, not Eclectic Reader
+        self.assertEqual(profile.dna_data["reader_type"], "Budding Reader")
+        self.assertEqual(profile.reader_type, "Budding Reader")
 
     def test_library_at_threshold_keeps_carried_scores(self):
         profile = self._user_with_library("big", 12)
