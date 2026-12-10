@@ -93,12 +93,8 @@
             content="{% block twitter_image_alt %}Bibliotype - a stack of books and the tagline Find out your Reading DNA{% endblock %}"
         />
 
-        {# Favicons - SVG emoji for modern browsers, PNG fallbacks for Safari #}
-        <link
-            rel="icon"
-            type="image/svg+xml"
-            href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧬</text></svg>"
-        />
+        {# Favicons - book-stack SVG for modern browsers, PNG fallbacks for Safari #}
+        <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
         <link rel="icon" type="image/png" sizes="32x32" href="{% static 'favicon-32x32.png' %}" />
         <link rel="icon" type="image/png" sizes="16x16" href="{% static 'favicon-16x16.png' %}" />
         <link rel="shortcut icon" href="{% static 'favicon.ico' %}" />
@@ -197,9 +193,10 @@
             <div class="container mx-auto flex items-center justify-between">
                 <a
                     href="{% url 'core:home' %}"
-                    class="text-brand-text text-2xl font-bold tracking-widest uppercase md:text-3xl"
+                    class="text-brand-text inline-flex items-center gap-2 text-2xl font-bold tracking-widest uppercase md:text-3xl"
                 >
-                    🧬<span class="border-brand-text border-b-2 lg:px-1">Bibliotype</span>
+                    <img src="{% static 'book-stack.svg' %}" alt="" class="h-7 w-auto md:h-8" />
+                    <span class="border-brand-text border-b-2 lg:px-1">Bibliotype</span>
                 </a>
                 <div class="flex items-center space-x-2 text-base font-bold uppercase md:space-x-4 md:text-lg">
                     {% if user.is_authenticated %}
