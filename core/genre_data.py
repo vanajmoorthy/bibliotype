@@ -6,6 +6,10 @@ Re-exported from core.dna_constants so existing imports keep working.
 GENRE_ALIASES = {
     # --- FICTION ---
     "fantasy": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "fairies",
+        "fairies, fiction",
+        "romantasy",
         "fantasy fiction",
         "epic fantasy",
         "high fantasy",
@@ -43,6 +47,10 @@ GENRE_ALIASES = {
         "epic literature",
     },
     "science fiction": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "space warfare",
+        "space ships",
+        "androids",
         "sci-fi",
         "speculative fiction",
         "cyberpunk",
@@ -72,6 +80,13 @@ GENRE_ALIASES = {
         "totalitarianism -- fiction",
     },
     "thriller": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "thrillers",
+        "fiction, legal",
+        "spies",
+        "intelligence officers",
+        "terrorism, fiction",
+        "serial murders, fiction",
         "thriller",
         "crime fiction",
         "suspense fiction",
@@ -97,6 +112,9 @@ GENRE_ALIASES = {
         "espionage",
     },
     "mystery": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "private investigators",
+        "private investigators, fiction",
         "mystery fiction",
         "detective and mystery stories",
         "mystery and detective stories",
@@ -105,6 +123,9 @@ GENRE_ALIASES = {
         "cozy mystery",
     },
     "adventure": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "survival, fiction",
+        "sea stories",
         "adventure fiction",
         "adventure stories",
         "adventure and adventurers",
@@ -187,6 +208,9 @@ GENRE_ALIASES = {
         "great depression, 1929-1939",
     },
     "romance": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "enemies to lovers",
+        "dating (social customs), fiction",
         "romance fiction",
         "love stories",
         "contemporary romance",
@@ -218,6 +242,8 @@ GENRE_ALIASES = {
     # Context-dependent resolution (co-occurring nonfiction genres) happens at DNA
     # analysis time via core/services/genre_classification.py.
     "young adult fiction": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "teen fiction",
         "young adult",
         "ya",
         "juvenile",
@@ -241,6 +267,9 @@ GENRE_ALIASES = {
         "juvenile literature",
     },
     "children's fiction": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "romans, nouvelles, etc. pour la jeunesse",
+        "stories in rhyme",
         "children's literature",
         "children's stories",
         "picture books",
@@ -262,6 +291,8 @@ GENRE_ALIASES = {
     # Classification label only — resolved from "classic fiction" at analysis time.
     "classic nonfiction": set(),
     "mythology & folklore": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "mitología griega",
         "mythology",
         "retellings",
         "gods",
@@ -285,6 +316,9 @@ GENRE_ALIASES = {
     },
     "short stories": {"short stories", "english short stories", "short story"},
     "comics & graphic novels": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "graphic novels",
+        "superheroes",
         "cartoons and comics",
         "comic books, strips",
     },
@@ -307,6 +341,8 @@ GENRE_ALIASES = {
         "murder nonfiction",
     },
     "biography": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "biografía",
         "biography",
         "autobiography",
         "biographies",
@@ -317,6 +353,11 @@ GENRE_ALIASES = {
         "terminally ill, biography",
     },
     "history": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "histoire",
+        "geschichte",
+        "civilization",
+        "civilisation",
         "history",
         "world history",
         "ancient history",
@@ -326,6 +367,12 @@ GENRE_ALIASES = {
         "munitions",
     },
     "psychology": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "consciousness",
+        "thought and thinking",
+        "cognition",
+        "psychoanalysis",
+        "psychologie",
         "mental health",
         "psychology",
         "evolutionary psychology",
@@ -342,6 +389,9 @@ GENRE_ALIASES = {
         "multiple personality",
     },
     "philosophy": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "philosophie",
+        "filosofía",
         "philosophy",
         "ethics",
         "metaphysics",
@@ -359,6 +409,13 @@ GENRE_ALIASES = {
         "filosofia grega",
     },
     "social science": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "economics",
+        "finance",
+        "capitalism",
+        "economic development",
+        "public policy",
+        "social sciences",
         "sociology",
         "politics",
         "social history",
@@ -399,6 +456,9 @@ GENRE_ALIASES = {
         "rabbits",
     },
     "self-help": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "happiness",
+        "personal growth",
         "self-help",
         "personal development",
         "self-improvement",
@@ -412,6 +472,16 @@ GENRE_ALIASES = {
         "finance, personal",
     },
     "science": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "mathematics",
+        "evolution",
+        "human evolution",
+        "genetics",
+        "life sciences",
+        "quantum theory",
+        "physiology",
+        "machine learning",
+        "sciences",
         "science",
         "popular science",
         "physics",
@@ -434,6 +504,8 @@ GENRE_ALIASES = {
         "globetrotter",
     },
     "art & music": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "architecture",
         "art",
         "art appreciation",
         "visual perception",
@@ -459,6 +531,8 @@ GENRE_ALIASES = {
         "chadō",
     },
     "plays & drama": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "tragedy",
         "plays / drama",
         "play",
         "plays",
@@ -476,6 +550,9 @@ GENRE_ALIASES = {
         "drama, history and criticism",
     },
     "religion & spirituality": {
+        # LLM-suggested from unmapped subjects, reviewed 2026-12-10
+        "spirituality",
+        "buddhism",
         "bible",
         "christianity",
         "catholic church",
