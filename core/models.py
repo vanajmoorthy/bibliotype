@@ -217,6 +217,8 @@ class AnonymizedReadingProfile(models.Model):
     # Distributions
     genre_distribution = models.JSONField(default=dict)
     author_distribution = models.JSONField(default=dict)
+    # {"rating": count}; empty on profiles anonymised before this field existed
+    rating_distribution = models.JSONField(default=dict)
 
     # Statistics
     average_rating = models.FloatField(null=True, blank=True)

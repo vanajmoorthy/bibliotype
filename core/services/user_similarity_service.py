@@ -378,7 +378,8 @@ def calculate_similarity_with_anonymized(ctx, anon_profile):
     anon_genres = _canonicalize_genre_counter(anon_profile.genre_distribution or {})
     anon_authors = Counter(anon_profile.author_distribution or {})
     anon_top_books = set(anon_profile.top_book_ids or [])
-    anon_rating_dist = Counter(getattr(anon_profile, "rating_distribution", None) or {})
+    # JSONField round-trips keys as strings; the reader context keys ratings as ints.
+    anon_rating_dist = Counter({int(k): v for k, v in (anon_profile.rating_distribution or {}).items()})
 
     # Calculate similarity components
     genre_similarity = _calculate_cosine_similarity(user_genres, anon_genres)

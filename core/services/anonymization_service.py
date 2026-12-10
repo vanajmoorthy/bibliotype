@@ -1,5 +1,6 @@
 import hashlib
 import logging
+from collections import Counter
 
 from django.utils import timezone
 
@@ -37,6 +38,10 @@ def anonymize_session(anonymous_session):
         reader_type=dna.get("reader_type", "Eclectic Reader"),
         genre_distribution=anonymous_session.genre_distribution or {},
         author_distribution=anonymous_session.author_distribution or {},
+        # Same source as build_session_context's rating_dist, so both sides of the similarity agree
+        rating_distribution={
+            str(rating): count for rating, count in Counter((anonymous_session.book_ratings or {}).values()).items()
+        },
         average_rating=(
             dna.get("average_rating_overall") if isinstance(dna.get("average_rating_overall"), (int, float)) else None
         ),
