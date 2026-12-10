@@ -84,3 +84,15 @@ def timeline_bars(stats_by_year, max_height=16):
         {"year": year.get("year"), "height": max(2, round(count / peak * max_height))}
         for year, count in zip(stats_by_year, counts)
     ]
+
+
+@register.filter
+def average_rating_label(dna):
+    """Short label for the community average a user's ratings are compared against.
+
+    Goodreads exports carry Goodreads' own average rating, so name it. StoryGraph
+    exports have no average column; the value is borrowed from enrichment, so the
+    label stays neutral. Legacy DNA without csv_source predates StoryGraph support.
+    """
+    source = (dna or {}).get("csv_source") or "goodreads"
+    return "Goodreads" if source == "goodreads" else "Average"

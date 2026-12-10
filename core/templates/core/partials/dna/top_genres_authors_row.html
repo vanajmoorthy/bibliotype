@@ -43,7 +43,7 @@
                               {% if use_rainbow %}:style="{ 'background-color': colors[{{ forloop.counter0 }}] }"{% endif %}>
                             {{ genre }}
                         </span>
-                        ({{ count }} books)
+                        ({{ count }} book{{ count|pluralize }})
                     </li>
                 {% endfor %}
             </ol>
@@ -95,7 +95,7 @@
                               {% if use_rainbow %}:style="{ 'background-color': colors[{{ forloop.counter0 }}] }"{% endif %}>
                             {{ author }}
                         </span>
-                        ({{ count }} books)
+                        ({{ count }} book{{ count|pluralize }})
                     </li>
                 {% endfor %}
             </ol>

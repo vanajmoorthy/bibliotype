@@ -178,6 +178,14 @@ def compute_rating_stats(read_df):
     )
 
 
+def _review_payload(row):
+    """Shape one reviews_df row into the most_positive/most_negative review dict."""
+    review = row.rename({"My Review": "my_review"})[["Title", "Author", "my_review", "sentiment"]].to_dict()
+    review["sentiment"] = float(review["sentiment"])
+    review["my_review"] = _sanitize_review_text(review.get("my_review", ""))
+    return review
+
+
 def compute_review_stats(df):
     """Return (most_positive_review, most_negative_review, total, positive, negative review counts)."""
     reviews_df = df[
@@ -200,7 +208,7 @@ def compute_review_stats(df):
             else reviews_df
         )
 
-        pos_review_row = pos_candidate.loc[pos_candidate["sentiment"].idxmax()]
+        pos_idx = pos_candidate["sentiment"].idxmax()
 
         neg_candidate = (
             reviews_df[reviews_df["My Rating"] == 1]
@@ -208,21 +216,24 @@ def compute_review_stats(df):
             else reviews_df
         )
 
-        neg_review_row = neg_candidate.loc[neg_candidate["sentiment"].idxmin()]
+        neg_idx = neg_candidate["sentiment"].idxmin()
 
-        most_positive_review = pos_review_row.rename({"My Review": "my_review"})[
-            ["Title", "Author", "my_review", "sentiment"]
-        ].to_dict()
+        if pos_idx == neg_idx:
+            # The fallbacks can land on the same review. With other reviews to
+            # choose from, take the most negative of the rest; with only one
+            # review, show it once, on the side its sentiment points to.
+            others = reviews_df.drop(index=pos_idx)
+            if not others.empty:
+                neg_idx = others["sentiment"].idxmin()
+            elif reviews_df.at[pos_idx, "sentiment"] < 0:
+                pos_idx = None
+            else:
+                neg_idx = None
 
-        most_positive_review["sentiment"] = float(most_positive_review["sentiment"])
-        most_positive_review["my_review"] = _sanitize_review_text(most_positive_review.get("my_review", ""))
-
-        most_negative_review = neg_review_row.rename({"My Review": "my_review"})[
-            ["Title", "Author", "my_review", "sentiment"]
-        ].to_dict()
-
-        most_negative_review["sentiment"] = float(most_negative_review["sentiment"])
-        most_negative_review["my_review"] = _sanitize_review_text(most_negative_review.get("my_review", ""))
+        if pos_idx is not None:
+            most_positive_review = _review_payload(reviews_df.loc[pos_idx])
+        if neg_idx is not None:
+            most_negative_review = _review_payload(reviews_df.loc[neg_idx])
 
     # Review sentiment counts
     total_reviews_count = int(len(reviews_df)) if not reviews_df.empty else 0
