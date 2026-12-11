@@ -474,6 +474,12 @@ html {
     }
 }
 
+/* Nav wordmark: a low green marker stripe under "Bibliotype". */
+.wordmark-marker {
+    background: linear-gradient(var(--color-brand-green), var(--color-brand-green)) 0 85% / 100% 35% no-repeat;
+    padding: 0 0.2rem;
+}
+
 /* One-time highlighter sweep on the "Reading DNA" span. */
 .highlight-sweep {
     background-image: linear-gradient(var(--color-brand-yellow), var(--color-brand-yellow));
