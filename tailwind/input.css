@@ -480,15 +480,25 @@ html {
     padding: 0 0.2rem;
 }
 
-/* One-time highlighter sweep on the "Reading DNA" span. */
+/* One-time highlighter sweep: "Reading DNA" first, then the subtitle highlights one after another. */
 .highlight-sweep {
-    background-image: linear-gradient(var(--color-brand-yellow), var(--color-brand-yellow));
+    --hl-color: var(--color-brand-yellow);
+    --hl-delay: 0.4s;
+    --hl-duration: 0.5s;
+    background-image: linear-gradient(var(--hl-color), var(--hl-color));
     background-repeat: no-repeat;
     background-size: 100% 100%;
 }
+.highlight-sweep--orange { --hl-color: var(--color-brand-orange); }
+.highlight-sweep--green { --hl-color: var(--color-brand-green); }
+.highlight-sweep--cyan { --hl-color: var(--color-brand-cyan); }
+.highlight-sweep--beat-1, .highlight-sweep--beat-2, .highlight-sweep--beat-3 { --hl-duration: 0.3s; }
+.highlight-sweep--beat-1 { --hl-delay: 1.1s; }
+.highlight-sweep--beat-2 { --hl-delay: 1.4s; }
+.highlight-sweep--beat-3 { --hl-delay: 1.7s; }
 @media (prefers-reduced-motion: no-preference) {
     .highlight-sweep {
-        animation: highlight-sweep 0.5s steps(8, jump-end) 0.4s both;
+        animation: highlight-sweep var(--hl-duration) steps(8, jump-end) var(--hl-delay) both;
     }
     @keyframes highlight-sweep {
         from { background-size: 0% 100%; }
