@@ -11,77 +11,163 @@ logger = logging.getLogger(__name__)
 VIBE_COLORS = ["#40e7aa", "#ffa75e", "#8bbfff"]
 
 
+def _compare(value, typical, unit, more, less, ratio=1.25):
+    """'more'/'less' phrasing when value is clearly away from typical, else None."""
+    if not value or not typical:
+        return None
+    if value >= typical * ratio:
+        return f"{more} ({round(value)} {unit} vs a typical {round(typical)})"
+    if value <= typical / ratio:
+        return f"{less} ({round(value)} {unit} vs a typical {round(typical)})"
+    return None
+
+
+def _vibe_facts(dna: dict) -> list:
+    """What stands out about the reader's library, for the vibe prompt.
+
+    The model needs real material to joke about; with only genres to go on, it
+    pads the line with stock whimsy (odd socks, cups of tea). But every library
+    has *a* longest book and *a* most-disputed rating, so those are only passed
+    on when they are actually unusual: otherwise every vibe becomes the same
+    "lugging a huge tome" or "one-star contrarian" joke. Every field is
+    optional, since Goodreads and StoryGraph exports carry different data.
+    """
+    facts = []
+    stats = dna.get("user_stats") or {}
+    community = dna.get("community_averages") or {}
+
+    runners_up = [t.get("type") for t in (dna.get("top_reader_types") or [])[1:3] if isinstance(t, dict)]
+    if any(runners_up):
+        facts.append(f"Also scores highly as: {', '.join(r for r in runners_up if r)}")
+    genres = [g[0] for g in (dna.get("top_genres") or [])[:5]]
+    if genres:
+        facts.append(f"Top genres: {', '.join(genres)}")
+    authors = [a[0] for a in (dna.get("top_authors") or [])[:3]]
+    if authors:
+        facts.append(f"Most-read authors: {', '.join(authors)}")
+
+    split = dna.get("fiction_nonfiction_split") or {}
+    fic, nonfic = split.get("fiction_count") or 0, split.get("nonfiction_count") or 0
+    if fic + nonfic >= 10:
+        share = fic / (fic + nonfic)
+        if share >= 0.9:
+            facts.append("Reads almost nothing but fiction")
+        elif share <= 0.25:
+            facts.append("Reads mostly nonfiction")
+
+    pace = _compare(
+        stats.get("avg_books_per_year"),
+        community.get("avg_books_per_year"),
+        "books a year",
+        "Reads far more than most",
+        "Reads slowly and selectively",
+    )
+    if pace:
+        facts.append(pace)
+    length = _compare(
+        stats.get("avg_book_length"),
+        community.get("avg_book_length"),
+        "pages on average",
+        "Prefers long books",
+        "Prefers short books",
+        ratio=1.15,
+    )
+    if length:
+        facts.append(length)
+    year, typical_year = stats.get("avg_publish_year"), community.get("avg_publish_year")
+    if year and typical_year and abs(year - typical_year) >= 15:
+        facts.append(
+            f"Reads {'older' if year < typical_year else 'newer'} books than most "
+            f"(average publication year {round(year)} vs a typical {round(typical_year)})"
+        )
+
+    # One long-book fact is plenty; two make every vibe a "huge book" joke
+    longest = dna.get("longest_book") or {}
+    if (
+        not (length or "").startswith("Prefers long")
+        and longest.get("title")
+        and (longest.get("page_count") or 0) >= 1000
+    ):
+        facts.append(f"Finished a {longest['page_count']}-page book: {longest['title']}")
+
+    # average_rating_overall is "N/A" when nothing was rated
+    avg_rating = dna.get("average_rating_overall")
+    if isinstance(avg_rating, (int, float)) and avg_rating:
+        if avg_rating >= 4.3:
+            facts.append(f"A generous rater (average {avg_rating:.1f} stars)")
+        elif avg_rating <= 3.3:
+            facts.append(f"A harsh rater (average {avg_rating:.1f} stars)")
+    diff = dna.get("avg_rating_difference")
+    if isinstance(diff, (int, float)) and diff >= 0.8 and dna.get("controversial_books_count"):
+        facts.append(f"Often disagrees with other readers' ratings (average gap {diff:.1f} stars)")
+        for book in (dna.get("top_controversial_books") or [])[:1]:
+            if book.get("Title") and book.get("my_rating") is not None and book.get("average_rating") is not None:
+                facts.append(
+                    f"Biggest disagreement: {book['Title']} "
+                    f"(gave it {book['my_rating']:g}, other readers {float(book['average_rating']):.1f})"
+                )
+
+    mainstream = dna.get("mainstream_score_percent")
+    if isinstance(mainstream, (int, float)):
+        if mainstream >= 75:
+            facts.append("Reads mostly popular, widely-read books")
+        elif mainstream <= 30:
+            facts.append("Reads mostly obscure books few others have read")
+            niche = dna.get("most_niche_book") or {}
+            if niche.get("title"):
+                facts.append(f"Most obscure read: {niche['title']}")
+    rereads = (dna.get("reader_type_csv_context") or {}).get("reread_count") or 0
+    if rereads >= 5:
+        facts.append(f"Rereads a lot ({rereads} rereads)")
+
+    moods = [m[0] for m in (dna.get("mood_distribution") or [])[:4]]
+    if moods:
+        facts.append(f"Self-reported moods: {', '.join(moods)}")
+    paces = [p[0] for p in (dna.get("pace_distribution") or [])[:1]]
+    if paces:
+        facts.append(f"Preferred pace: {paces[0]}")
+    return facts
+
+
 def create_vibe_prompt(dna: dict) -> str:
-    """
-    Creates a detailed, few-shot prompt for the Gemini API to generate reading vibes.
-    """
-    # Extract the most salient data points from the DNA to feed the LLM
+    """Prompt for a one-sentence, affectionately roasting 'reading vibe'."""
     reader_type = dna.get("reader_type", "Eclectic Reader")
-    top_genres = [item[0] for item in dna.get("top_genres", [])[:3]]
-    top_authors = [item[0] for item in dna.get("top_authors", [])[:3]]
-    avg_pub_year = dna.get("user_stats", {}).get("avg_publish_year", 2000)
+    facts = "\n".join(f"- {f}" for f in _vibe_facts(dna)) or "- (no further details)"
 
-    # Simple logic to determine the era (0 means no publish years were known)
-    era_line = f"\n- General Era: {'classic' if avg_pub_year < 1980 else 'modern'}" if avg_pub_year else ""
+    return f"""
+You write one-line reading vibes: a friend who has actually looked at someone's bookshelf, affectionately roasting their taste. Wry, specific and literary, never random.
 
-    # StoryGraph mood data (empty for Goodreads uploads)
-    mood_line = ""
-    mood_distribution = dna.get("mood_distribution", [])
-    if mood_distribution:
-        top_moods = [f"{m[0]} ({m[1]})" for m in mood_distribution[:5]]
-        mood_line = f"\n- Self-Reported Moods: {', '.join(top_moods)}"
+**What you know about this reader (private: use it, never quote it):**
+- Reader type: {reader_type}
+{facts}
 
-    prompt = f"""
-You are a witty, self-aware observer who writes funny, specific one-liner descriptions of a person based on their reading habits. Think: a friend affectionately roasting your taste in books — wry, literary, a little self-deprecating, with unexpected juxtapositions.
+**How to write it:**
+1. Pick the one fact above that is most telling or funniest about this particular reader. Genres and authors are often the richest material.
+2. Turn it into ONE concrete image or scene of this person as a reader: what they do, carry, say or defend.
+3. Every detail must come from their reading. No props or quirks that have nothing to do with books (no socks, cardigans, cats, tea, candles, blankets, plants).
+4. One idea only. Don't bolt a second, unrelated clause on with "while" or "and also".
 
-Your task is to generate 1 vivid, character-sketch-style sentence that captures this person's reading personality.
+**Rules:**
+- 8-18 words, all lowercase, British English spelling, no full stop at the end.
+- Never name a book title, author or genre. Allude to them instead ("a dead russian", "dragons", "a founding father").
+- Never assume the reader's gender: no he/she/his/her.
+- Funny but not cringey: dry, observational, no puns, no exclamation marks.
+- Vary the shape: don't default to "the one who..." or to someone carrying a big book somewhere.
+- Write three candidates built on three different facts, then choose the most specific and funniest.
+- Output ONLY a JSON object: {{"candidates": ["...", "...", "..."], "vibe_phrases": ["<the chosen one>"]}}
 
-**RULES:**
-- The sentence should be 8-18 words. Not a short phrase — a full, punchy sentence or description.
-- All lowercase.
-- Use British English spelling (e.g. "analyse", "colour", "favourite").
-- No punctuation at the end.
-- Be specific and visual — paint a scene or describe a character, don't just list genres.
-- Be funny but not cringey. Wry and self-aware, not try-hard quirky.
-- Do NOT mention specific book titles, author names, or genre names directly.
-- Output ONLY a valid JSON object with a single key "vibe_phrases" which is a list of exactly 1 string.
+**GOOD (each comes from something real about the reader):**
+- "explaining the roman empire at dinner and losing the table" (history nonfiction)
+- "has strong opinions about which spaceship would win and a spreadsheet to back it up" (science fiction)
+- "gave the book everyone loved two stars and is still defending it in the group chat" (often disagrees with ratings)
+- "reads exclusively authors who have been dead for at least a century" (older books than most)
+- "staring out of train windows like a protagonist between chapters" (literary fiction)
 
-**User's Reading DNA:**
-- Primary Reader Type: "{reader_type}"
-- Top Genres: {', '.join(top_genres)}
-- Favorite Authors: {', '.join(top_authors)}{era_line}{mood_line}
-
-**Example of GOOD output for a Fantasy/Sci-Fi reader:**
-{{
-  "vibe_phrases": [
-    "the one who brings a 600-page paperback to the beach"
-  ]
-}}
-
-**Example of GOOD output for a Literary Fiction reader:**
-{{
-  "vibe_phrases": [
-    "staring out of train windows like a protagonist between chapters"
-  ]
-}}
-
-**Example of GOOD output for a Nonfiction/History reader:**
-{{
-  "vibe_phrases": [
-    "explaining the roman empire at dinner and losing the table"
-  ]
-}}
-
-**Example of BAD output (Do NOT do this):**
-{{
-  "vibe_phrases": [
-    "you enjoy reading fantasy books"
-  ]
-}}
-
-Now, generate the JSON for the provided User's Reading DNA.
+**BAD (do NOT write like this):**
+- "you enjoy reading fantasy books" (generic, says nothing)
+- "saving the universe with heavily sarcastic footnotes while wearing odd socks" (the socks have nothing to do with their reading, and it glues two ideas together)
+- "a cosy soul curled up with tea and a good book" (stock imagery that fits anyone)
 """
-    return prompt
 
 
 def generate_vibe_with_llm(dna: dict) -> list:

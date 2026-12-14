@@ -5,10 +5,10 @@ network per the CLAUDE.md testing rules.
 
 from unittest.mock import MagicMock, patch
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.services import _llm
-from core.services.llm_service import generate_vibe_with_llm
+from core.services.llm_service import _vibe_facts, create_vibe_prompt, generate_vibe_with_llm
 from core.services.publisher_service import research_publisher_identity
 
 
@@ -188,3 +188,72 @@ class PublisherAdapterTests(TestCase):
         findings = research_publisher_identity("Graywolf Press", session)
         self.assertIn("No LLM provider", findings["error"])
         session.get.assert_not_called()
+
+
+class VibePromptTests(SimpleTestCase):
+    """The prompt only passes on facts that set this reader apart."""
+
+    COMMUNITY = {"avg_books_per_year": 14, "avg_book_length": 350, "avg_publish_year": 1990}
+
+    def _dna(self, **overrides):
+        dna = {
+            "reader_type": "Fantasy Fanatic",
+            "top_genres": [["fantasy", 30], ["science fiction", 12]],
+            "top_authors": [["Some Author", 6]],
+            "user_stats": {"avg_books_per_year": 14, "avg_book_length": 360, "avg_publish_year": 1995},
+            "community_averages": self.COMMUNITY,
+            "longest_book": {"title": "Big Book", "page_count": 700},
+            "average_rating_overall": 3.9,
+            "avg_rating_difference": 0.4,
+            "controversial_books_count": 20,
+            "top_controversial_books": [{"Title": "Hyped Book", "my_rating": 1.0, "average_rating": 4.2}],
+            "mainstream_score_percent": 50,
+            "most_niche_book": {"title": "Obscure Book"},
+            "reader_type_csv_context": {"reread_count": 0},
+        }
+        dna.update(overrides)
+        return dna
+
+    def test_an_unremarkable_reader_gets_no_stat_facts(self):
+        facts = _vibe_facts(self._dna())
+        self.assertEqual([f.split(":")[0] for f in facts], ["Top genres", "Most-read authors"])
+
+    def test_standout_habits_are_passed_on(self):
+        facts = "\n".join(
+            _vibe_facts(
+                self._dna(
+                    user_stats={"avg_books_per_year": 40, "avg_book_length": 250, "avg_publish_year": 1900},
+                    longest_book={"title": "Enormous Book", "page_count": 1200},
+                    average_rating_overall=2.9,
+                    avg_rating_difference=1.1,
+                    mainstream_score_percent=20,
+                    reader_type_csv_context={"reread_count": 9},
+                )
+            )
+        )
+        for expected in (
+            "Reads far more than most",
+            "Prefers short books",
+            "Reads older books than most",
+            "Finished a 1200-page book: Enormous Book",
+            "A harsh rater",
+            "Biggest disagreement: Hyped Book (gave it 1, other readers 4.2)",
+            "Most obscure read: Obscure Book",
+            "Rereads a lot (9 rereads)",
+        ):
+            self.assertIn(expected, facts)
+
+    def test_long_books_are_mentioned_once(self):
+        facts = _vibe_facts(
+            self._dna(
+                user_stats={"avg_book_length": 600},
+                longest_book={"title": "Enormous Book", "page_count": 1200},
+            )
+        )
+        self.assertTrue(any(f.startswith("Prefers long books") for f in facts))
+        self.assertFalse(any("Enormous Book" in f for f in facts))
+
+    def test_sparse_dna_still_builds_a_prompt(self):
+        prompt = create_vibe_prompt({"reader_type": "x", "average_rating_overall": "N/A"})
+        self.assertIn("- (no further details)", prompt)
+        self.assertIn('"vibe_phrases"', prompt)
