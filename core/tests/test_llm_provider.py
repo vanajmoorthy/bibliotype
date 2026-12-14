@@ -8,7 +8,13 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.services import _llm
-from core.services.llm_service import _vibe_facts, create_vibe_prompt, generate_vibe_with_llm
+from core.services.llm_service import (
+    VIBE_EXAMPLES,
+    _vibe_facts,
+    create_vibe_prompt,
+    generate_vibe_with_llm,
+    vibe_problems,
+)
 from core.services.publisher_service import research_publisher_identity
 
 
@@ -113,6 +119,9 @@ class CompleteJsonMetadataTests(TestCase):
             self.assertEqual(_llm.complete_json("p").error_type, "NotConfigured")
 
 
+CLEAN = "knows every fictional royal family tree and not a single real one"
+
+
 def _result(data=None, error_type="", **kwargs):
     defaults = {"model": "groq/llama-3.3-70b", "provider": "groq", "latency_ms": 120, "response_chars": 40}
     return _llm.LLMResult(data=data, error_type=error_type, **{**defaults, **kwargs})
@@ -143,6 +152,38 @@ class VibeAdapterTests(TestCase):
         self.assertEqual(mock_failed.call_count, 3)
         self.assertEqual(mock_failed.call_args.kwargs["error_type"], "UnexpectedFormat")
         mock_done.assert_not_called()
+
+    def test_rule_breaking_pick_is_swapped_for_a_clean_candidate(self, mock_done, mock_failed):
+        data = {
+            "candidates": ["you read far too many books about dragons and court politics", CLEAN, "x"],
+            "vibe_phrases": ["you read far too many books about dragons and court politics"],
+        }
+        with patch("core.services._llm.complete_json", return_value=_result(data)) as mock_llm:
+            self.assertEqual(generate_vibe_with_llm({"reader_type": "x"}), [CLEAN])
+        mock_llm.assert_called_once()
+
+    def test_pick_is_normalised(self, mock_done, mock_failed):
+        data = {"vibe_phrases": [f'"{CLEAN.capitalize()}."']}
+        with patch("core.services._llm.complete_json", return_value=_result(data)):
+            self.assertEqual(generate_vibe_with_llm({"reader_type": "x"}), [CLEAN])
+
+    def test_retries_once_when_every_line_breaks_a_rule(self, mock_done, mock_failed):
+        bad = _result({"vibe_phrases": ["reading about dragons while the soup goes cold on the hob"]})
+        good = _result({"vibe_phrases": [CLEAN]}, model="gemini/retry", provider="gemini")
+        with patch("core.services._llm.complete_json", side_effect=[bad, good]) as mock_llm:
+            self.assertEqual(generate_vibe_with_llm({"reader_type": "x"}), [CLEAN])
+        self.assertIn("second clause", mock_llm.call_args_list[1].args[0])
+        self.assertEqual(mock_done.call_args.kwargs["model"], "gemini/retry")
+
+    def test_keeps_the_original_when_the_retry_also_breaks_rules(self, mock_done, mock_failed):
+        bad = _result({"vibe_phrases": ["reading about dragons while the soup goes cold on the hob"]})
+        with patch("core.services._llm.complete_json", side_effect=[bad, _result(error_type="RateLimitError")]):
+            self.assertEqual(
+                generate_vibe_with_llm({"reader_type": "x"}),
+                ["reading about dragons while the soup goes cold on the hob"],
+            )
+        mock_done.assert_called_once()
+        mock_failed.assert_not_called()
 
     def test_unconfigured_is_not_tracked_as_a_failure(self, mock_done, mock_failed):
         with patch("core.services._llm.complete_json", return_value=_result(error_type="NotConfigured")):
@@ -261,3 +302,41 @@ class VibePromptTests(SimpleTestCase):
         prompt = create_vibe_prompt({"reader_type": "x", "average_rating_overall": "N/A"})
         self.assertIn("- (no further details)", prompt)
         self.assertIn('"vibe_phrases"', prompt)
+
+
+class VibeRuleTests(SimpleTestCase):
+    def test_clean_line_passes(self):
+        self.assertEqual(vibe_problems(CLEAN, {}), [])
+
+    def test_each_rule_is_caught(self):
+        cases = {
+            "addresses the reader": "your shelf is mostly dragons and court politics and nothing else",
+            "assumes gender": "rereads the same war novel like a man on a solemn mission",
+            "second clause": "collecting dragon sagas whilst ignoring every other shelf in the shop",
+            "stock joke": "ranks every fictional dragon by wingspan in a colour-coded spreadsheet",
+            "props unrelated to reading": "curls up with dragons and a cup of tea every single evening",
+            "reading speed joke": "taking three whole months to get through one slim dragon novel",
+            "8-18 words": "loves dragons",
+        }
+        for rule, line in cases.items():
+            with self.subTest(rule=rule):
+                self.assertIn(rule, vibe_problems(line, {}))
+
+    def test_naming_a_top_genre_or_author_surname_is_caught(self):
+        dna = {"top_genres": [["science fiction", 9]], "top_authors": [["Ursula K. Le Guin", 5], ["Iain Banks", 4]]}
+        self.assertIn(
+            "names a genre or author",
+            vibe_problems("judges every science fiction starship by its cupholders alone", dna),
+        )
+        self.assertIn(
+            "names a genre or author",
+            vibe_problems("would follow banks into any war across the whole galaxy", dna),
+        )
+
+    def test_copying_an_example_is_caught(self):
+        example = VIBE_EXAMPLES[0].split('"')[1]
+        self.assertIn("copies an example", vibe_problems(example, {}))
+
+    def test_prompt_shows_three_examples_from_the_pool(self):
+        prompt = create_vibe_prompt({"reader_type": "x"})
+        self.assertEqual(sum(e in prompt for e in VIBE_EXAMPLES), 3)
