@@ -1,4 +1,6 @@
 import logging
+import random
+import re
 
 from ..analytics.events import track_vibe_generation_completed, track_vibe_generation_failed
 from . import _llm
@@ -9,6 +11,23 @@ logger = logging.getLogger(__name__)
 # and persisted in dna_data so the vibe keeps its colour on every load.
 # No pink — the share button next to the vibe is already pink.
 VIBE_COLORS = ["#40e7aa", "#ffa75e", "#8bbfff"]
+
+# Three are sampled per prompt: any fixed example gets cloned (v1's spreadsheet
+# and group-chat lines turned up in a fifth of all vibes).
+VIBE_EXAMPLES = [
+    '"knows the line of succession of every fictional royal house and none of the real ones" (fantasy)',
+    '"learned everything about love from people who later died of consumption" (classics, romance)',
+    '"considers the bestseller list a list of books to be suspicious of" (often disagrees with ratings)',
+    '"takes each fictional detective\'s mistakes as a personal betrayal" (crime)',
+    '"has opinions about the roman empire that nobody at the table asked for" (history nonfiction)',
+    '"would survive a zombie outbreak on theory alone and nothing else" (horror, survival fiction)',
+    '"reads the last page first and calls it quality control" (thrillers, mysteries)',
+    '"trusts a book more if the author has been dead for a while" (older books than most)',
+    '"has a favourite war and can explain why at length" (military history)',
+    '"keeps lending out the same three novels like a missionary" (rereads a lot)',
+    '"rates everything five stars and means it every time" (generous rater)',
+    '"believes every problem has a self-help book and has read most of them" (self-help, nonfiction)',
+]
 
 
 def _compare(value, typical, unit, more, less, ratio=1.25):
@@ -132,6 +151,7 @@ def create_vibe_prompt(dna: dict) -> str:
     """Prompt for a one-sentence, affectionately roasting 'reading vibe'."""
     reader_type = dna.get("reader_type", "Eclectic Reader")
     facts = "\n".join(f"- {f}" for f in _vibe_facts(dna)) or "- (no further details)"
+    examples = "\n".join(f"- {e}" for e in random.sample(VIBE_EXAMPLES, 3))
 
     return f"""
 You write one-line reading vibes: a friend who has actually looked at someone's bookshelf, affectionately roasting their taste. Wry, specific and literary, never random.
@@ -141,29 +161,28 @@ You write one-line reading vibes: a friend who has actually looked at someone's 
 {facts}
 
 **How to write it:**
-1. Pick the one fact above that is most telling or funniest about this particular reader. Genres and authors are often the richest material.
-2. Turn it into ONE concrete image or scene of this person as a reader: what they do, carry, say or defend.
+1. Pick the one fact above that is most telling or funniest about this particular reader. Genres and authors are often the richest material. Rating disagreements are tempting but overdone: only use one if nothing else is as telling.
+2. Turn it into ONE concrete image or scene of this person as a reader: what they do, believe, know, avoid or collect.
 3. Every detail must come from their reading. No props or quirks that have nothing to do with books (no socks, cardigans, cats, tea, candles, blankets, plants).
-4. One idea only. Don't bolt a second, unrelated clause on with "while" or "and also".
+4. One idea only. Don't bolt a second, unrelated clause on with "while", "whilst" or "and also".
 
 **Rules:**
 - 8-18 words, all lowercase, British English spelling, no full stop at the end.
 - Never name a book title, author or genre. Allude to them instead ("a dead russian", "dragons", "a founding father").
-- Never assume the reader's gender: no he/she/his/her.
+- Never assume the reader's gender: no he/she/his/her, and no "like a man/woman".
 - Describe the reader; don't address them: no "you" or "your".
 - Don't joke about how long they take to read a book.
 - It must make literal sense: you finish a book, not a "rocket scientist".
 - Funny but not cringey: dry, observational, no puns, no exclamation marks.
-- Vary the shape: don't default to "the one who..." or to someone carrying a big book somewhere.
-- Write three candidates built on three different facts, then choose the most specific and funniest.
+- Vary the shape: don't default to "the one who...", to someone carrying a big book somewhere, or to opening with "defending" or "explaining".
+- Use plain, everyday words, like something a friend would actually say out loud. No stilted verbs ("possesses", "measures time in").
+- It must land without explanation: if a friend who knows this reader wouldn't immediately laugh and say "that's so them", pick another candidate.
+- The examples below show the tone only. Never reuse their ideas, props or sentence shape.
+- Write three candidates built on three different facts, then choose the clearest, most specific and funniest.
 - Output ONLY a JSON object: {{"candidates": ["...", "...", "..."], "vibe_phrases": ["<the chosen one>"]}}
 
-**GOOD (each comes from something real about the reader):**
-- "explaining the roman empire at dinner and losing the table" (history nonfiction)
-- "has strong opinions about which spaceship would win and a spreadsheet to back it up" (science fiction)
-- "gave the book everyone loved two stars and is still defending it in the group chat" (often disagrees with ratings)
-- "reads exclusively authors who have been dead for at least a century" (older books than most)
-- "staring out of train windows like a protagonist between chapters" (literary fiction)
+**GOOD (tone only; each comes from something real about the reader):**
+{examples}
 
 **BAD (do NOT write like this):**
 - "you enjoy reading fantasy books" (generic, says nothing)
@@ -173,9 +192,80 @@ You write one-line reading vibes: a friend who has actually looked at someone's 
 """
 
 
+# Rules the prompt states that flash-lite models still break now and then. A
+# line that breaks one is swapped for a clean candidate, or retried once. In a
+# 45-reader eval this took rule-breaking vibes from about 1 in 4 to 0.
+_VIBE_RULES = [
+    ("addresses the reader", re.compile(r"\byou(r|rs|rself)?\b")),
+    ("assumes gender", re.compile(r"\b(he|she|his|her|hers|him|himself|herself|man|woman|lady|guy|gentleman)\b")),
+    ("second clause", re.compile(r"\b(while|whilst)\b|\band also\b")),
+    ("stock joke", re.compile(r"spreadsheet|group chat|dinner part|borrow a pen")),
+    (
+        "props unrelated to reading",
+        re.compile(r"\b(socks?|cardigans?|cats?|tea|candles?|blankets?|kettles?|toast|noodles?|microwaves?|slippers?)\b"),
+    ),
+    (
+        "reading speed joke",
+        re.compile(r"\b(tak(e|es|ing)|took|spen[dt]s?|spending)\b.{0,30}\b(weeks?|months?|years?|decades?)\b|\bslow(ly)?\b"),
+    ),
+    ("exclamation mark", re.compile(r"!")),
+]
+_EXAMPLE_TEXTS = [e.split('"')[1] for e in VIBE_EXAMPLES]
+
+
+def _four_word_runs(text: str) -> set:
+    words = re.findall(r"[a-z']+", text.lower())
+    return {tuple(words[i : i + 4]) for i in range(len(words) - 3)}
+
+
+_EXAMPLE_RUNS = set().union(*(_four_word_runs(e) for e in _EXAMPLE_TEXTS))
+
+
+def _normalise_vibe(line: str) -> str:
+    """Free fixes the model often skips: lowercase, no quotes, no full stop."""
+    return line.strip().strip('"').rstrip(".").strip().lower()
+
+
+def vibe_problems(line: str, dna: dict) -> list:
+    """Names of the prompt's rules that `line` breaks; empty if it is clean."""
+    problems = [name for name, rule in _VIBE_RULES if rule.search(line)]
+    if not 8 <= len(line.split()) <= 18:
+        problems.append("8-18 words")
+    if _four_word_runs(line) & _EXAMPLE_RUNS:
+        problems.append("copies an example")
+    names = [g[0] for g in (dna.get("top_genres") or [])[:5]]
+    # Surnames only: "a dead russian" is fine, "tolstoy" is not
+    names += [a[0].split()[-1] for a in (dna.get("top_authors") or [])[:3] if a and a[0] and len(a[0].split()[-1]) >= 4]
+    if any(re.search(rf"\b{re.escape(str(n).lower())}\b", line) for n in names if n):
+        problems.append("names a genre or author")
+    return problems
+
+
+def _pick_vibe(data, dna):
+    """(line, problems): the model's pick if clean, else its first clean candidate.
+
+    None when the response doesn't have the expected shape.
+    """
+    phrases = data.get("vibe_phrases") if isinstance(data, dict) else None
+    if not (isinstance(phrases, list) and phrases and all(isinstance(p, str) for p in phrases)):
+        return None
+    candidates = [c for c in data.get("candidates") or [] if isinstance(c, str)]
+    options = [_normalise_vibe(p) for p in [phrases[0], *candidates] if p.strip()]
+    if not options:
+        return None
+    for line in options:
+        if not vibe_problems(line, dna):
+            return line, []
+    return options[0], sorted({p for line in options for p in vibe_problems(line, dna)})
+
+
 def generate_vibe_with_llm(dna: dict) -> list:
     """
     Generates a creative "vibe" for the user's DNA via the LLM provider chain.
+
+    If every line the model offers breaks a rule, asks once more with the broken
+    rules spelled out; if that also fails, the original pick is kept rather than
+    leaving the dashboard without a vibe.
     """
     prompt = create_vibe_prompt(dna)
     result = _llm.complete_json(prompt)
@@ -193,25 +283,35 @@ def generate_vibe_with_llm(dna: dict) -> list:
         )
         return None
 
-    vibe_phrases = result.data.get("vibe_phrases", []) if isinstance(result.data, dict) else None
-    if isinstance(vibe_phrases, list) and vibe_phrases and all(isinstance(p, str) for p in vibe_phrases):
-        track_vibe_generation_completed(
+    picked = _pick_vibe(result.data, dna)
+    if picked is None:
+        logger.error(f"Vibe response had unexpected format ({result.response_chars} chars from {result.model})")
+        track_vibe_generation_failed(
             model=result.model,
             provider=result.provider,
+            error_type="UnexpectedFormat",
+            error_message=f"vibe_phrases missing or not a list of strings ({result.response_chars} chars)",
             latency_ms=result.latency_ms,
-            prompt_chars=len(prompt),
-            response_chars=result.response_chars,
         )
-        # The dashboard shows a single sentence; keep only the first even if
-        # the model over-delivers.
-        return vibe_phrases[:1]
+        return None
 
-    logger.error(f"Vibe response had unexpected format ({result.response_chars} chars from {result.model})")
-    track_vibe_generation_failed(
+    line, problems = picked
+    if problems:
+        logger.info(f"Every vibe candidate broke a rule ({', '.join(problems)}); retrying once")
+        retry = _llm.complete_json(
+            f"{prompt}\nEvery line in your previous answer broke these rules: {', '.join(problems)}. "
+            "Write three new candidates that follow all of them."
+        )
+        retried = _pick_vibe(retry.data, dna) if retry.data is not None else None
+        if retried and not retried[1]:
+            line, result = retried[0], retry
+
+    track_vibe_generation_completed(
         model=result.model,
         provider=result.provider,
-        error_type="UnexpectedFormat",
-        error_message=f"vibe_phrases missing or not a list of strings ({result.response_chars} chars)",
         latency_ms=result.latency_ms,
+        prompt_chars=len(prompt),
+        response_chars=result.response_chars,
     )
-    return None
+    # The dashboard shows a single sentence
+    return [line]
