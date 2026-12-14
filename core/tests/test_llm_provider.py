@@ -324,8 +324,14 @@ class VibeRuleTests(SimpleTestCase):
 
     def test_naming_a_top_genre_or_author_surname_is_caught(self):
         dna = {"top_genres": [["science fiction", 9]], "top_authors": [["Ursula K. Le Guin", 5], ["Iain Banks", 4]]}
-        self.assertIn("names a genre or author", vibe_problems("judges every science fiction starship by its cupholders alone", dna))
-        self.assertIn("names a genre or author", vibe_problems("would follow banks into any war across the whole galaxy", dna))
+        self.assertIn(
+            "names a genre or author",
+            vibe_problems("judges every science fiction starship by its cupholders alone", dna),
+        )
+        self.assertIn(
+            "names a genre or author",
+            vibe_problems("would follow banks into any war across the whole galaxy", dna),
+        )
 
     def test_copying_an_example_is_caught(self):
         example = VIBE_EXAMPLES[0].split('"')[1]
