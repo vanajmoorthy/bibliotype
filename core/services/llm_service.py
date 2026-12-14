@@ -55,15 +55,14 @@ def _vibe_facts(dna: dict) -> list:
         elif share <= 0.25:
             facts.append("Reads mostly nonfiction")
 
-    pace = _compare(
-        stats.get("avg_books_per_year"),
-        community.get("avg_books_per_year"),
-        "books a year",
-        "Reads far more than most",
-        "Reads slowly and selectively",
-    )
-    if pace:
-        facts.append(pace)
+    # Only a heavy reader is passed on. A low count usually means someone logs
+    # few books rather than reads slowly, and "reads slowly" made the model
+    # write "taking six months to finish one book" for every light logger.
+    per_year, typical_per_year = stats.get("avg_books_per_year"), community.get("avg_books_per_year")
+    if per_year and typical_per_year and per_year >= typical_per_year * 1.5:
+        facts.append(
+            f"Reads far more than most ({round(per_year)} books a year vs a typical {round(typical_per_year)})"
+        )
     length = _compare(
         stats.get("avg_book_length"),
         community.get("avg_book_length"),
@@ -151,6 +150,9 @@ You write one-line reading vibes: a friend who has actually looked at someone's 
 - 8-18 words, all lowercase, British English spelling, no full stop at the end.
 - Never name a book title, author or genre. Allude to them instead ("a dead russian", "dragons", "a founding father").
 - Never assume the reader's gender: no he/she/his/her.
+- Describe the reader; don't address them: no "you" or "your".
+- Don't joke about how long they take to read a book.
+- It must make literal sense: you finish a book, not a "rocket scientist".
 - Funny but not cringey: dry, observational, no puns, no exclamation marks.
 - Vary the shape: don't default to "the one who..." or to someone carrying a big book somewhere.
 - Write three candidates built on three different facts, then choose the most specific and funniest.
@@ -167,6 +169,7 @@ You write one-line reading vibes: a friend who has actually looked at someone's 
 - "you enjoy reading fantasy books" (generic, says nothing)
 - "saving the universe with heavily sarcastic footnotes while wearing odd socks" (the socks have nothing to do with their reading, and it glues two ideas together)
 - "a cosy soul curled up with tea and a good book" (stock imagery that fits anyone)
+- "you spent the weekend taking three decades to finish a single rocket scientist" (addresses the reader, jokes about reading speed, and doesn't make sense)
 """
 
 

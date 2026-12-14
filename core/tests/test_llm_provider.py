@@ -243,6 +243,10 @@ class VibePromptTests(SimpleTestCase):
         ):
             self.assertIn(expected, facts)
 
+    def test_light_readers_are_not_called_slow(self):
+        facts = _vibe_facts(self._dna(user_stats={"avg_books_per_year": 3}))
+        self.assertFalse(any("books a year" in f for f in facts))
+
     def test_long_books_are_mentioned_once(self):
         facts = _vibe_facts(
             self._dna(
