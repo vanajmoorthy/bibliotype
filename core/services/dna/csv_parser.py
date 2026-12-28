@@ -22,9 +22,10 @@ STORYGRAPH_TO_GOODREADS = {
 GOODREADS_REQUIRED_COLUMNS = ("Title", "Author", "Exclusive Shelf")
 STORYGRAPH_REQUIRED_COLUMNS = ("Title", "Authors", "Read Status", "Star Rating")
 
-# Free-text columns from either export. Without an explicit dtype pandas infers
-# float64 for a column that is entirely blank or numeric, and every later .str
-# access raises AttributeError. Blank cells still come through as NaN.
+# Text columns from either export. Without an explicit dtype pandas infers
+# float64 for a column that is entirely blank or numeric: later .str access
+# raises AttributeError, and all-digit ISBNs become "9780306406157.0" or lose
+# their leading zero. Blank cells still come through as NaN.
 TEXT_COLUMNS = (
     "Title",
     "Author",
@@ -38,12 +39,24 @@ TEXT_COLUMNS = (
     "Moods",
     "Pace",
     "Publisher",
+    "ISBN/UID",
+    "ISBN13",
 )
 
 
-def read_export_csv(source):
+def read_export_csv(source, **kwargs):
     """pd.read_csv for a Goodreads/StoryGraph export, with text columns always read as strings."""
-    return pd.read_csv(source, dtype={col: str for col in TEXT_COLUMNS})
+    return pd.read_csv(source, dtype={col: str for col in TEXT_COLUMNS}, **kwargs)
+
+
+def drop_unidentified_rows(df):
+    """Drop rows with no title or no author.
+
+    The book sync can't store them, and a file made only of them would otherwise
+    sync nothing and then clear the reader's existing library as stale.
+    """
+    has_title, has_author = (df[col].fillna("").str.strip().ne("") for col in ("Title", "Author"))
+    return df[has_title & has_author].copy()
 
 
 class CSVValidationError(ValueError):

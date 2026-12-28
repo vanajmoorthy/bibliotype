@@ -23,7 +23,7 @@ from ..cache_utils import (
     safe_cache_set,
 )
 from ..ratelimit_utils import client_ip_key
-from ..services.dna.csv_parser import CSVValidationError, validate_csv_columns
+from ..services.dna.csv_parser import CSVValidationError, read_export_csv, validate_csv_columns
 from ..tasks import generate_reading_dna_task
 from ._enrichment_stats import _compute_enrichment_progress
 from ._helpers import _enrich_dna_for_display
@@ -78,7 +78,7 @@ def upload_view(request):
         # task. Then verify column count and schema look like Goodreads or
         # StoryGraph before passing csv_content downstream.
         try:
-            df_head = pd.read_csv(StringIO(csv_content), nrows=MAX_UPLOAD_ROWS)
+            df_head = read_export_csv(StringIO(csv_content), nrows=MAX_UPLOAD_ROWS)
         except (pd.errors.ParserError, pd.errors.EmptyDataError, ValueError):
             messages.error(
                 request,

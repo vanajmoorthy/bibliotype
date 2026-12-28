@@ -176,6 +176,28 @@ class StoryGraphUploadFlowTests(PipelineTestCase):
         self.assertEqual(self.user.userprofile.dna_data["user_stats"]["total_books_read"], 2)
         self.assertTrue(Book.objects.filter(title="1984", author__name="1001").exists())
 
+    def test_all_digit_isbn_column_with_a_blank_keeps_its_isbns(self):
+        """Inferred as float, 9780306406157 would become an unusable "9780306406157.0"."""
+        self._upload(
+            [
+                _sg_row("A", "A1", isbn="9780306406157"),
+                _sg_row("B", "A2", isbn="0140328726"),
+                _sg_row("C", "A3", isbn=""),
+            ]
+        )
+
+        self.assertEqual(Book.objects.get(title="A").isbn13, "9780306406157")
+        self.assertEqual(Book.objects.get(title="B").isbn13, "9780140328721")
+
+    def test_file_without_authors_is_rejected_and_keeps_the_library(self):
+        """Nothing in it can be synced, so it must not clear the existing books as stale."""
+        self._upload([_sg_row("A", "A1", isbn="9780000006001"), _sg_row("B", "A2", isbn="9780000006002")])
+        self._upload([_sg_row("C", ""), _sg_row("D", " ")])
+
+        self.assertEqual(UserBook.objects.filter(user=self.user).count(), 2)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.userprofile.dna_data["user_stats"]["total_books_read"], 2)
+
     def test_storygraph_read_count_drives_comfort_rereader(self):
         """Read Count > 1 contributes 3 points per reread to Comfort Rereader."""
         self._upload(
