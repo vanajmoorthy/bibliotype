@@ -49,14 +49,10 @@ def read_export_csv(source, **kwargs):
     return pd.read_csv(source, dtype={col: str for col in TEXT_COLUMNS}, **kwargs)
 
 
-def drop_unidentified_rows(df):
-    """Drop rows with no title or no author.
-
-    The book sync can't store them, and a file made only of them would otherwise
-    sync nothing and then clear the reader's existing library as stale.
-    """
+def has_identifiable_book(df):
+    """Whether any row has both a title and an author, the minimum the book sync can store."""
     has_title, has_author = (df[col].fillna("").str.strip().ne("") for col in ("Title", "Author"))
-    return df[has_title & has_author].copy()
+    return bool((has_title & has_author).any())
 
 
 class CSVValidationError(ValueError):

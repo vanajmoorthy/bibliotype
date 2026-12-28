@@ -35,7 +35,7 @@ from .csv_parser import (  # noqa: F401 — re-exported for stable import paths
     CSVValidationError,
     _coerce_columns,
     _detect_and_normalize_csv,
-    drop_unidentified_rows,
+    has_identifiable_book,
     read_export_csv,
 )
 from .currently_reading import extract_currently_reading, sync_currently_reading_books
@@ -96,7 +96,6 @@ def calculate_full_dna(
     try:
         df = read_export_csv(StringIO(csv_file_content))
         df, csv_source = _detect_and_normalize_csv(df)
-        df = drop_unidentified_rows(df)
         logger.info(f"CSV source detected: {csv_source}")
         read_df = df[df["Exclusive Shelf"] == "read"].copy()
         # Re-reads first: without a "Read Count" column they show up as repeated titles.
@@ -119,6 +118,13 @@ def calculate_full_dna(
         if read_df.empty:
             raise CSVValidationError(
                 'We couldn\'t find any books on your "read" shelf. Mark some books as read and export again.'
+            )
+        if not has_identifiable_book(read_df):
+            # Nothing here can be synced, and a sync that stores nothing would
+            # go on to clear the reader's existing library as stale.
+            raise CSVValidationError(
+                "None of the read books in your file have both a title and an author. "
+                "Please upload an unedited Goodreads or StoryGraph export."
             )
         if total_books < min_books:
             raise CSVValidationError(
