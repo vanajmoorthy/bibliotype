@@ -148,6 +148,34 @@ class StoryGraphUploadFlowTests(PipelineTestCase):
         self.assertEqual(pace["fast"], 1)
         self.assertEqual(pace["medium"], 1)
 
+    def test_blank_pace_and_moods_columns_still_generate_dna(self):
+        """An all-blank Pace column must not be inferred as float and crash on .str."""
+        self._upload(
+            [
+                _sg_row("A", "A1", isbn="9780000005001", pace=""),
+                _sg_row("B", "A2", isbn="9780000005002", pace=""),
+            ]
+        )
+
+        self.user.refresh_from_db()
+        dna = self.user.userprofile.dna_data
+        self.assertEqual(dna["user_stats"]["total_books_read"], 2)
+        self.assertEqual(dna["pace_distribution"], [])
+        self.assertEqual(dna["mood_distribution"], [])
+
+    def test_numeric_text_columns_still_generate_dna(self):
+        """Libraries whose titles, authors and reviews are all numeric keep them as text."""
+        header = "Title,Authors,Read Status,Star Rating,Review"
+        rows = ["1984,1001,read,5.0,10", "2666,1002,read,4.0,9"]
+        csv_file = SimpleUploadedFile(
+            "storygraph.csv", "\n".join([header, *rows]).encode("utf-8"), content_type="text/csv"
+        )
+        self.client.post(reverse("core:upload"), {"csv_file": csv_file})
+
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.userprofile.dna_data["user_stats"]["total_books_read"], 2)
+        self.assertTrue(Book.objects.filter(title="1984", author__name="1001").exists())
+
     def test_storygraph_read_count_drives_comfort_rereader(self):
         """Read Count > 1 contributes 3 points per reread to Comfort Rereader."""
         self._upload(
