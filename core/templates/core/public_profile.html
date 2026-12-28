@@ -138,4 +138,12 @@
             </div>
         {% endif %}
     </div>
+    {# Sent from the browser, not the view: crawlers fetch these pages far more often than people do #}
+    {{ profile_view_event|json_script:"profile-view-event" }}
+    <script>
+        window.posthog?.capture?.(
+            "public_profile_viewed",
+            JSON.parse(document.getElementById("profile-view-event").textContent)
+        );
+    </script>
 {% endblock %}

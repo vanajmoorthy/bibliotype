@@ -29,6 +29,15 @@ def track_file_upload_started(request, file_size):
     )
 
 
+def track_upload_rejected(request, reason):
+    """Track an upload turned away before any DNA task started, with a short reason slug."""
+    capture_event(
+        distinct_id=get_distinct_id(request),
+        event_name="upload_rejected",
+        properties={"reason": reason, "is_authenticated": request.user.is_authenticated},
+    )
+
+
 def track_dna_generation_started(task_id, user_id=None, session_key=None, is_anonymous=False):
     """Track when DNA generation task starts."""
     distinct_id = str(user_id) if user_id else session_distinct_id(session_key)
@@ -75,30 +84,6 @@ def track_dna_generation_completed(
     capture_event(
         distinct_id=distinct_id,
         event_name="dna_generation_completed",
-        properties=properties,
-        environment=environment,
-    )
-
-
-def track_anonymous_dna_generated(task_id, session_key, books_count=None, processing_time=None, reader_type=None):
-    """Track when anonymous user successfully generates DNA."""
-    distinct_id = session_distinct_id(session_key)
-    environment = get_environment()
-
-    properties = {
-        "task_id": task_id,
-    }
-
-    if books_count is not None:
-        properties["books_count"] = books_count
-    if processing_time is not None:
-        properties["processing_time_seconds"] = processing_time
-    if reader_type:
-        properties["reader_type"] = reader_type
-
-    capture_event(
-        distinct_id=distinct_id,
-        event_name="anonymous_dna_generated",
         properties=properties,
         environment=environment,
     )
@@ -216,50 +201,6 @@ def track_anonymous_dna_claimed(user_id, task_id, session_key=None):
     )
 
 
-def track_public_profile_viewed(
-    profile_username,
-    profile_user_id,
-    viewer_is_authenticated,
-    viewer_is_owner,
-    viewer_user_id=None,
-    viewer_session_id=None,
-    profile_reader_type=None,
-    profile_books_count=None,
-):
-    """Track when someone views a public profile."""
-    # The distinct_id is the VIEWER, never the profile owner: attributing an
-    # anonymous visit to the owner's person made owners look like they were
-    # refreshing their own pages.
-    if viewer_is_authenticated and viewer_user_id:
-        distinct_id = str(viewer_user_id)
-        viewer_type = "owner" if viewer_is_owner else "authenticated"
-    else:
-        distinct_id = session_distinct_id(viewer_session_id)
-        viewer_type = "anonymous"
-
-    environment = get_environment()
-
-    properties = {
-        "profile_username": profile_username,
-        "profile_user_id": profile_user_id,
-        "viewer_type": viewer_type,
-        "viewer_is_authenticated": viewer_is_authenticated,
-        "viewer_is_owner": viewer_is_owner,
-        "viewer_user_id": viewer_user_id,
-    }
-    if profile_reader_type:
-        properties["profile_reader_type"] = profile_reader_type
-    if profile_books_count is not None:
-        properties["profile_books_count"] = profile_books_count
-
-    capture_event(
-        distinct_id=distinct_id,
-        event_name="public_profile_viewed",
-        properties=properties,
-        environment=environment,
-    )
-
-
 def track_recommendations_generated(
     user_id=None,
     recommendation_count=0,
@@ -347,15 +288,15 @@ def track_recommendation_error(profile_user_id, error_type, error_message, conte
     )
 
 
-def track_external_api_call(api_name, book_id, book_title, status, status_code=None, error_message=None):
-    """Track an external API call (Open Library, Google Books) for usage monitoring."""
+def track_external_api_error(api_name, book_id, book_title, status_code=None, error_message=None):
+    """Track a failed external API call (Open Library, Google Books). Successes are not worth an event each."""
     environment = get_environment()
 
     properties = {
         "api_name": api_name,
         "book_id": book_id,
         "book_title": book_title,
-        "status": status,
+        "status": "error",
     }
     if status_code is not None:
         properties["status_code"] = status_code
@@ -370,7 +311,7 @@ def track_external_api_call(api_name, book_id, book_title, status, status_code=N
     )
 
 
-def track_vibe_requested(cache_hit, user_id=None, is_anonymous=False):
+def track_vibe_requested(cache_hit, user_id=None, session_key=None):
     """
     Track a reading-vibe request and whether the DB-cached vibe was reused.
 
@@ -382,11 +323,11 @@ def track_vibe_requested(cache_hit, user_id=None, is_anonymous=False):
         return
 
     capture_event(
-        distinct_id=str(user_id) if user_id else "anonymous",
+        distinct_id=str(user_id) if user_id else session_distinct_id(session_key),
         event_name="vibe_requested",
         properties={
             "cache_hit": cache_hit,
-            "is_anonymous": is_anonymous,
+            "is_anonymous": user_id is None,
         },
         environment=environment,
     )

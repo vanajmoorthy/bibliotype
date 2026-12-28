@@ -9,7 +9,7 @@ from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
-from ..analytics.events import track_external_api_call
+from ..analytics.events import track_external_api_error
 from ..cache_utils import safe_cache_get, safe_cache_set
 from ..dna_constants import (
     ALIAS_EXTRA_GENRES,
@@ -307,7 +307,6 @@ def _fetch_from_open_library(book, session, slow_down=False, quick_mode=False):
                             work_key, book.title, session, book_details, slow_down, timeout=detail_timeout
                         )
 
-                track_external_api_call("open_library", book.pk, book.title, "success")
                 return book_details, api_calls
             # ISBN lookup failed (404 etc) — fall through to search
 
@@ -324,7 +323,6 @@ def _fetch_from_open_library(book, session, slow_down=False, quick_mode=False):
 
         if not search_data.get("docs"):
             logger.debug(f"Open Library: Not found in search for '{book.title}'")
-            track_external_api_call("open_library", book.pk, book.title, "not_found")
             return {}, api_calls
 
         search_result = search_data["docs"][0]
@@ -350,14 +348,13 @@ def _fetch_from_open_library(book, session, slow_down=False, quick_mode=False):
             if edition_response.status_code == 200:
                 _extract_edition_data(edition_response.json(), book_details)
 
-        track_external_api_call("open_library", book.pk, book.title, "success")
         return book_details, api_calls
 
     except requests.RequestException as e:
         logger.error(f"Open Library API Error for '{book.title}': {e}")
         status_code = getattr(e.response, "status_code", None) if hasattr(e, "response") else None
-        track_external_api_call(
-            "open_library", book.pk, book.title, "error", status_code=status_code, error_message=str(e)
+        track_external_api_error(
+            "open_library", book.pk, book.title, status_code=status_code, error_message=str(e)
         )
         return {}, api_calls or 1
 
@@ -402,7 +399,6 @@ def _fetch_ratings_and_categories_from_google_books(book, session, slow_down=Fal
         items = data.get("items") or []
         if not items:
             logger.debug(f"Google Books: Not found for '{book.title}'")
-            track_external_api_call("google_books", book.pk, book.title, "not_found")
             return {}, 1
 
         volume_info = items[0].get("volumeInfo", {})
@@ -432,7 +428,6 @@ def _fetch_ratings_and_categories_from_google_books(book, session, slow_down=Fal
             else:
                 logger.debug(f"All Google Books categories filtered out (too generic)")
 
-        track_external_api_call("google_books", book.pk, book.title, "success")
         return result, 1
 
     except requests.RequestException as e:
@@ -440,8 +435,8 @@ def _fetch_ratings_and_categories_from_google_books(book, session, slow_down=Fal
         safe_error = _redact_api_key(e)
         logger.error(f"Google Books API Error for '{book.title}': {safe_error}")
         status_code = getattr(e.response, "status_code", None) if hasattr(e, "response") else None
-        track_external_api_call(
-            "google_books", book.pk, book.title, "error", status_code=status_code, error_message=safe_error
+        track_external_api_error(
+            "google_books", book.pk, book.title, status_code=status_code, error_message=safe_error
         )
         if status_code in (429, 403):
             reason = None

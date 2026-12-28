@@ -335,7 +335,7 @@ class BookEnrichmentIntegrationTests(TestCase):
 
         session.get.side_effect = [isbn_response, work_response]
 
-        with patch("core.services.book_enrichment_service.track_external_api_call"):
+        with patch("core.services.book_enrichment_service.track_external_api_error"):
             details, api_calls = _fetch_from_open_library(self.book, session)
 
         self.assertEqual(api_calls, 2)  # ISBN + work, no search
@@ -379,7 +379,7 @@ class BookEnrichmentIntegrationTests(TestCase):
 
         session.get.side_effect = [isbn_response, search_response, work_response, edition_response]
 
-        with patch("core.services.book_enrichment_service.track_external_api_call"):
+        with patch("core.services.book_enrichment_service.track_external_api_error"):
             details, api_calls = _fetch_from_open_library(self.book, session)
 
         # 4 calls: ISBN (failed) + search + work + edition

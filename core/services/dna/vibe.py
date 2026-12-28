@@ -8,7 +8,7 @@ from core.services.llm_service import VIBE_COLORS, generate_vibe_with_llm
 logger = logging.getLogger(__name__)
 
 
-def attach_reading_vibe(dna, user, new_data_hash):
+def attach_reading_vibe(dna, user, new_data_hash, session_key=None):
     """Set reading_vibe, vibe_data_hash and reading_vibe_color on dna in place."""
     from core.analytics.events import track_vibe_requested
 
@@ -27,7 +27,7 @@ def attach_reading_vibe(dna, user, new_data_hash):
             reading_vibe = generate_vibe_with_llm(dna)
     else:
         logger.info("Anonymous user. Generating a new vibe with LLM...")
-        track_vibe_requested(cache_hit=False, is_anonymous=True)
+        track_vibe_requested(cache_hit=False, session_key=session_key)
         reading_vibe = generate_vibe_with_llm(dna)
 
     # A failed LLM call returns None. Persist an empty vibe but leave the

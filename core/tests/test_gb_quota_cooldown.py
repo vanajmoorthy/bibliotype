@@ -49,7 +49,7 @@ class GoogleBooksQuotaCooldownTests(TestCase):
     def setUp(self):
         cache.clear()
 
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_429_returns_none_and_trips_cooldown(self, mock_track):
         session = _session_raising(429, reason="rateLimitExceeded")
 
@@ -60,7 +60,7 @@ class GoogleBooksQuotaCooldownTests(TestCase):
         self.assertEqual(calls, 1)
         self.assertTrue(cache.get(svc.GOOGLE_BOOKS_COOLDOWN_KEY))
 
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_active_cooldown_short_circuits_without_calling_api(self, mock_track):
         cache.set(svc.GOOGLE_BOOKS_COOLDOWN_KEY, 1, timeout=60)
         session = Mock()
@@ -72,7 +72,7 @@ class GoogleBooksQuotaCooldownTests(TestCase):
         self.assertEqual(calls, 0)
         session.get.assert_not_called()
 
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_403_without_quota_reason_logs_config_error_and_trips_cooldown(self, mock_track):
         session = _session_raising(403, reason="forbidden")
 
@@ -84,7 +84,7 @@ class GoogleBooksQuotaCooldownTests(TestCase):
         self.assertTrue(any("API key or API-enablement problem" in line for line in logs.output))
         self.assertTrue(cache.get(svc.GOOGLE_BOOKS_COOLDOWN_KEY))
 
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_403_with_quota_reason_logs_quota_warning(self, mock_track):
         session = _session_raising(403, reason="dailyLimitExceeded")
 
@@ -96,7 +96,7 @@ class GoogleBooksQuotaCooldownTests(TestCase):
         self.assertTrue(any("quota exhausted" in line for line in logs.output))
         self.assertTrue(cache.get(svc.GOOGLE_BOOKS_COOLDOWN_KEY))
 
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_total_items_without_items_is_not_found(self, mock_track):
         session = Mock()
         session.get.return_value.json.return_value = {"totalItems": 1}
@@ -107,7 +107,7 @@ class GoogleBooksQuotaCooldownTests(TestCase):
         self.assertEqual(result, {})
         self.assertEqual(calls, 1)
 
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_plain_transport_error_does_not_trip_cooldown(self, mock_track):
         session = Mock()
         session.get.side_effect = requests.ConnectionError("read timed out")

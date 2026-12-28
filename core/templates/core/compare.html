@@ -23,6 +23,7 @@
             copied: false,
             shareCompare() {
                 const url = window.location.href;
+                window.posthog?.capture?.('share_clicked', { card: 'compare_link', method: navigator.share ? 'share' : 'copy_link' });
                 if (navigator.share) {
                     navigator.share({ title: 'How similar are {{ names_sentence|escapejs }}?', url: url }).catch(() => {});
                 } else {

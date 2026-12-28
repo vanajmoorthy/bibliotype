@@ -59,7 +59,7 @@ class RedactApiKeyHelperTests(TestCase):
 
 
 class GoogleBooksErrorRedactionTests(TestCase):
-    @patch("core.services.book_enrichment_service.track_external_api_call")
+    @patch("core.services.book_enrichment_service.track_external_api_error")
     def test_error_path_redacts_key_in_tracking(self, mock_track):
         book = Mock(pk=1, title="Test Book", isbn13="9781234567890")
         book.author.name = "Test Author"

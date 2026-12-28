@@ -20,7 +20,11 @@ def run_management_command_task(command_name: str, args: list = None, kwargs: di
 
     from django.core.management import call_command
 
+    from ..analytics.posthog_client import set_running_bulk_task
     from ..cache_utils import safe_cache_set
+
+    # Started from the admin, so neither the message nor argv marks it as bulk.
+    set_running_bulk_task(True)
 
     args = args or []
     kwargs = kwargs or {}
@@ -57,6 +61,8 @@ def run_management_command_task(command_name: str, args: list = None, kwargs: di
             "stderr": stderr_output,
             "error": str(e),
         }
+    finally:
+        set_running_bulk_task(False)
 
     return result
 
