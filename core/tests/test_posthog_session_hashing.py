@@ -32,17 +32,15 @@ class RawSessionKeyNeverSentTests(TestCase):
         events.track_dna_generation_started("t-1", session_key=RAW_KEY, is_anonymous=True)
         events.track_dna_generation_completed("t-1", session_key=RAW_KEY, is_anonymous=True)
         events.track_dna_generation_failed("t-1", session_key=RAW_KEY, is_anonymous=True, error_type="E")
-        events.track_anonymous_dna_generated("t-1", RAW_KEY)
         events.track_anonymous_dna_displayed(RAW_KEY)
         events.track_anonymous_dna_claimed(user_id=7, task_id="t-1", session_key=RAW_KEY)
-        events.track_public_profile_viewed("someone", 3, False, False, viewer_session_id=RAW_KEY)
         events.track_recommendations_generated(session_key=RAW_KEY)
         events.track_recommendations_displayed(session_key=RAW_KEY)
         with patch("core.analytics.middleware.get_environment", return_value="production"):
             PostHogExceptionMiddleware(MagicMock()).process_exception(_anon_request(), ValueError("boom"))
 
         calls = mock_posthog.capture.call_args_list + mock_posthog.capture_exception.call_args_list
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 10)
         for call in calls:
             self.assertNotIn(RAW_KEY, str(call))
 
@@ -60,6 +58,7 @@ class RawSessionKeyNeverSentTests(TestCase):
                 "session_key_hash": _key_hash(RAW_KEY),
                 "environment": ANY,
                 "server_hostname": ANY,
+                "is_bulk": False,
             },
         )
 

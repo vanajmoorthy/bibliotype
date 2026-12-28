@@ -78,7 +78,7 @@ upload_view: POST CSV → same validation
 - Checks `profile.is_public` (or viewer is owner)
 - Enriches DNA with fresh percentiles/community data
 - Reconstructs recommendation book dicts for template
-- Tracks view via `track_public_profile_viewed()` with viewer info
+- Tracks the view from the browser (`public_profile_viewed` in public_profile.html) with viewer info
 - Returns 404 template (not Http404) for missing users
 
 ## Gotchas

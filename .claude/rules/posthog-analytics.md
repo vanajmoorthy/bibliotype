@@ -22,9 +22,11 @@ Add a `track_*` helper in `core/analytics/events.py` only when it does real work
 ## Conventions
 
 - **Event names:** snake_case (`file_upload_started`, `dna_generation_completed`)
-- **Distinct IDs:** `str(user.id)` for authenticated, `session_distinct_id(session_key)` for anonymous (the 12-char `_key_hash` of the session key, so one visitor keeps one distinct_id), `"system"` for infrastructure events
+- **Distinct IDs:** `str(user.id)` for authenticated, `session_distinct_id(session_key)` for anonymous, `"system"` for infrastructure events. For anonymous visitors that is the browser's own posthog-js ID when their upload posted one (`posthog_id` hidden field, cached per session for 7 days), so server events join the same person as their pageviews and referrer. The form also calls `createPersonProfile()`, which saves the first referrer/UTM on that person. Without one (ad blocker, no JS) it falls back to the 12-char `_key_hash` of the session key. Only UUIDs are accepted: a posted user ID would file events under that user
 - **Never send a raw session key** (as distinct_id or property). It is a bearer credential: anyone who reads it in PostHog can paste it into a cookie and become that visitor. Use `session_distinct_id()` / `_key_hash()`; there is no server-side alias/identify relying on the raw key.
-- **All events** automatically include `environment` ("production"/"development") and `server_hostname`
+- **All server events** automatically include `environment` ("production"/"development"), `server_hostname` and `is_bulk`. Browser events carry `environment` only (registered in base.html)
+- **Logout:** base.html resets posthog-js on logged-out pages that still carry an account's numeric ID, so the next visitor isn't filed under that account
+- **`is_bulk`** is true for management commands, shells and one-off scripts, and for Celery tasks they queue (tagged with a message header in `bibliotype/celery.py`). Filter it out of anything that counts users
 - **Error messages:** Always truncated to 500 chars, sensitive patterns (api_key, password, secret, token) regex-stripped
 
 ## Client Initialization
@@ -63,8 +65,9 @@ Context processor `posthog_settings` provides `POSTHOG_API_KEY` to templates.
 
 **DNA lifecycle:**
 - `file_upload_started` — CSV uploaded (views/upload.py)
+- `upload_rejected` — Turned away before a task started (views/upload.py), with `reason`: "rate_limited", "no_file", "not_csv", "too_large", "not_utf8", "unparseable", "too_many_columns", "missing_columns", "already_processing", "unexpected_error". Reasons found after the size check also have a `file_upload_started`. Too few read books is a `dna_generation_failed` instead
 - `dna_generation_started` / `completed` / `failed` — Task lifecycle (tasks/dna.py); `completed` carries `reader_type`
-- `anonymous_dna_generated` — Anonymous success (tasks/dna.py), carries `reader_type`
+- Anonymous success is `dna_generation_completed` with `is_anonymous: true`
 - `dna_displayed` / `anonymous_dna_displayed` — Dashboard viewed (views/dashboard.py), carry `reader_type`
 
 **Authentication:**
@@ -74,11 +77,14 @@ Context processor `posthog_settings` provides `POSTHOG_API_KEY` to templates.
 
 **Profile & settings:**
 - `profile_made_public` — Privacy toggle (direct `capture_event` in views/profile.py)
-- `public_profile_viewed` — distinct_id is always the VIEWER (user id, hashed session key, or "anonymous" — never the owner). Properties: `profile_username`, `profile_user_id`, `viewer_type` ("owner"/"authenticated"/"anonymous"), `profile_reader_type`, `profile_books_count`
+- `public_profile_viewed` — Sent from the browser (public_profile.html), because crawlers without JS made up nearly all server-side views. Properties: `profile_username`, `profile_user_id`, `viewer_type` ("owner"/"authenticated"/"anonymous"), `profile_reader_type`, `profile_books_count`
 - `settings_updated` — With `setting_type`: "recommendation_visibility" or "password" (direct `capture_event` in views/profile.py)
 - `account_deleted` — `user_id` only (direct `capture_event` in views/profile.py)
 - `recommendations_generated` — Fires when recs are actually generated (Celery task for auth users with `source="task"` + `reader_type`, `similar_users_count`, `max_similarity_pct`, `uniqueness_label`; inline for anonymous with `source="anonymous_dashboard_view"`)
 - `recommendations_displayed` — Fires per dashboard render with stored recs (count + `reader_type`)
+
+**Sharing (sent from the browser):**
+- `share_clicked` — With `card` ("reader_type", "stats", "taste", "mainstream", "full_sherbet", "full_neon_picnic", "full_miami_vice", "compare_link") and `method` ("share", "download", "copy_link")
 
 **LLM vibe (production only, never captures vibe text or book data):**
 - `vibe_requested` — Per DNA calculation, with `cache_hit` (DB hash match) — headline LLM cost metric
@@ -86,7 +92,7 @@ Context processor `posthog_settings` provides `POSTHOG_API_KEY` to templates.
 - `vibe_generation_failed` — `error_type` (JSONDecodeError/UnexpectedFormat/exception class), truncated `error_message`, `latency_ms` (distinct_id = "system")
 
 **Infrastructure (distinct_id = "system"):**
-- `external_api_call` — Open Library/Google Books calls with status (success/error/not_found)
+- `external_api_call` — Failed Open Library/Google Books calls only (`status` is always "error")
 - `redis_cache_error` — Cache failures with operation/key/error (production only)
 
 ## Error Tracking in Cache (`cache_utils.py`)

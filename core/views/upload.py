@@ -13,7 +13,8 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django_ratelimit.decorators import ratelimit
 
-from ..analytics.events import track_file_upload_started
+from ..analytics.events import track_file_upload_started, track_upload_rejected
+from ..analytics.posthog_client import remember_browser_id
 from ..cache_utils import (
     DNA_CACHE_TTL,
     DNA_TASK_INFLIGHT_TTL,
@@ -53,19 +54,27 @@ def _task_error_message(task_id):
 )
 def upload_view(request):
     if getattr(request, "limited", False):
+        track_upload_rejected(request, "rate_limited")
         messages.error(request, "Too many uploads from your connection. Please try again in a few minutes.")
         return redirect("core:home")
 
     csv_file = request.FILES.get("csv_file")
 
     if not csv_file or not csv_file.name.lower().endswith(".csv"):
+        track_upload_rejected(request, "not_csv" if csv_file else "no_file")
         messages.error(request, "Please upload a valid .csv file.")
         return redirect("core:home")
 
     try:
         if csv_file.size > MAX_UPLOAD_SIZE_BYTES:
+            track_upload_rejected(request, "too_large")
             messages.error(request, "File is too large. Please upload an export smaller than 10MB.")
             return redirect("core:home")
+
+        # The anonymous task is bound to this key further down, and without one
+        # every visitor's upload event would share the "anonymous" ID.
+        if not request.user.is_authenticated and request.session.session_key is None:
+            request.session.save()
 
         # Track file upload started
         track_file_upload_started(request, csv_file.size)
@@ -80,6 +89,7 @@ def upload_view(request):
         try:
             df_head = read_export_csv(StringIO(csv_content), nrows=MAX_UPLOAD_ROWS)
         except (pd.errors.ParserError, pd.errors.EmptyDataError, ValueError):
+            track_upload_rejected(request, "unparseable")
             messages.error(
                 request,
                 "CSV could not be parsed. Please upload a valid Goodreads or StoryGraph export.",
@@ -87,6 +97,7 @@ def upload_view(request):
             return redirect("core:home")
 
         if len(df_head.columns) > MAX_UPLOAD_COLUMNS:
+            track_upload_rejected(request, "too_many_columns")
             messages.error(
                 request,
                 f"CSV has too many columns (limit {MAX_UPLOAD_COLUMNS}). "
@@ -97,6 +108,7 @@ def upload_view(request):
         try:
             validate_csv_columns(df_head.columns)
         except CSVValidationError as e:
+            track_upload_rejected(request, "missing_columns")
             messages.error(request, str(e))
             return redirect("core:home")
 
@@ -130,6 +142,7 @@ def upload_view(request):
             # completion; the task also clears it on failure (core/tasks/dna.py).
             inflight_key = f"dna_task_inflight_{request.user.id}"
             if not safe_cache_add(inflight_key, "1", timeout=DNA_TASK_INFLIGHT_TTL):
+                track_upload_rejected(request, "already_processing")
                 logger.info(f"Rejected new upload for user {request.user.id}; a prior upload is still processing")
                 messages.info(
                     request,
@@ -175,13 +188,11 @@ def upload_view(request):
 
             return redirect(processing_url)
         else:
-            # Ensure the session has a session_key so we can bind ownership of
-            # the task to this caller. Without this, an attacker who guesses or
-            # leaks the task_id could pull another visitor's DNA into their
-            # own session.
-            if request.session.session_key is None:
-                request.session.save()
+            # Ownership of the task is bound to this session key. Without it, an
+            # attacker who guesses or leaks the task_id could pull another
+            # visitor's DNA into their own session.
             session_key = request.session.session_key
+            remember_browser_id(request)
 
             result = generate_reading_dna_task.delay(csv_content, None, session_key)
             task_id = result.id
@@ -194,6 +205,7 @@ def upload_view(request):
 
     except Exception as e:
         logger.error(f"Unexpected error in upload_view: {e}", exc_info=True)
+        track_upload_rejected(request, "not_utf8" if isinstance(e, UnicodeDecodeError) else "unexpected_error")
         messages.error(request, "An unexpected error occurred. Please try again.")
         return redirect("core:home")
 

@@ -336,7 +336,7 @@ def calculate_full_dna(
         }
         logger.debug(f"DNA data generated")
 
-        attach_reading_vibe(dna, user, new_data_hash)
+        attach_reading_vibe(dna, user, new_data_hash, session_key)
 
         def clean_dict(d):
             if not isinstance(d, dict):

@@ -525,7 +525,7 @@ Every cache call goes through `safe_cache_get()`, `safe_cache_set()` and friends
 Events go to PostHog (EU instance) from views and tasks through `core/analytics/events.py`.
 
 - **Naming**: snake_case, e.g. `file_upload_started`, `dna_generation_completed`, `user_signed_up` (with a source such as `with_task_claim` or `with_session_dna`), `anonymous_dna_claimed`, `recommendations_generated`, `vibe_generation_failed`, `redis_cache_error`.
-- **Identity**: logged-in users are identified by user ID. Anonymous visitors are identified by a hash of their session key, never the key itself, because it is a bearer credential. Background errors use `"system"`.
+- **Identity**: logged-in users are identified by user ID. Anonymous visitors are identified by their browser's PostHog ID when an upload sends one, which ties server events to the visit's referrer, and otherwise by a hash of their session key, never the key itself, because it is a bearer credential. Events from management commands and scripts carry `is_bulk: true`. Background errors use `"system"`.
 - **Privacy**: every event carries an `environment` property. Error messages are truncated to 500 characters and scrubbed of anything that looks like a key, password, secret or token.
 - **Pageviews** are captured client-side by the PostHog snippet in `base.html`. `PostHogExceptionMiddleware` reports unhandled exceptions, in production only.
 

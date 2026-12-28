@@ -35,6 +35,7 @@ All three catch bare `Exception`, log a warning, and track via `track_redis_cach
 | `dna_result_{task_id}` | 1hr | tasks/dna.py (anonymous only) | tasks/dna.py, views/upload.py |
 | `session_key_{task_id}` | 1hr | tasks/dna.py (anonymous only) | tasks/dna.py |
 | `dna_task_error_{task_id}` | 1hr | tasks/dna.py (CSVValidationError only) | views/upload.py |
+| `posthog_browser_id_{_key_hash(session_key)}` | 7 days | analytics/posthog_client.py (anonymous uploads) | analytics/posthog_client.py |
 | `recommendations_pool_count` | 1hr | user_similarity_service | views/_helpers.py |
 | `community_means` | 10min | views/_helpers.py | views/_helpers.py |
 | `fresh_pct_{bl}_{br}_{bpy}_{py}` | 10min | views/_helpers.py | views/_helpers.py |

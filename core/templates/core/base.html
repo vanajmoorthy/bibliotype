@@ -181,6 +181,17 @@
                     session_recording: {
                         maskAllInputs: true,
                     },
+                    loaded: (ph) => {
+                        ph.register({ environment: '{{ POSTHOG_ENVIRONMENT }}' });
+                        {% if not user.is_authenticated %}
+                            // Logged out, but the browser still carries an account's ID (posthog.identify
+                            // below): start afresh, so the next visitor isn't filed under that account.
+                            if (/^\d+$/.test(ph.get_distinct_id())) {
+                                ph.reset();
+                                ph.register({ environment: '{{ POSTHOG_ENVIRONMENT }}' });
+                            }
+                        {% endif %}
+                    },
                 });
                 {% if user.is_authenticated %}
                     posthog.identify('{{ user.id }}');

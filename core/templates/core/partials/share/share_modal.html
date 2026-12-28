@@ -42,7 +42,7 @@
                         {% include 'core/partials/share/card_identity.html' %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardIdentity, 'bibliotype-reader-type.png')"
+                        @click="shareImage($refs.cardIdentity, 'bibliotype-reader-type.png', 'reader_type')"
                         type="button"
                         class="bg-brand-purple border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -55,7 +55,7 @@
                         {% include 'core/partials/share/card_stats.html' %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardStats, 'bibliotype-stats.png')"
+                        @click="shareImage($refs.cardStats, 'bibliotype-stats.png', 'stats')"
                         type="button"
                         class="bg-brand-yellow border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -68,7 +68,7 @@
                         {% include 'core/partials/share/card_taste.html' %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardTaste, 'bibliotype-taste.png')"
+                        @click="shareImage($refs.cardTaste, 'bibliotype-taste.png', 'taste')"
                         type="button"
                         class="bg-brand-green border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -81,7 +81,7 @@
                         {% include 'core/partials/share/card_mainstream.html' %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardMainstream, 'bibliotype-mainstream.png')"
+                        @click="shareImage($refs.cardMainstream, 'bibliotype-mainstream.png', 'mainstream')"
                         type="button"
                         class="bg-brand-orange border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -94,7 +94,7 @@
                         {% include 'core/partials/share/card_full.html' with header_bg="bg-brand-pink" vibe_bg_1="bg-brand-cyan" vibe_bg_2="bg-brand-green" stat_bg="bg-brand-yellow" genre_bg="bg-brand-green" author_bg="bg-brand-orange" mainstream_bg="bg-brand-cyan" type_bg_1="bg-brand-pink" type_bg_2="bg-brand-green" type_bg_3="bg-brand-yellow" %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardFullSherbet, 'bibliotype-full.png')"
+                        @click="shareImage($refs.cardFullSherbet, 'bibliotype-full.png', 'full_sherbet')"
                         type="button"
                         class="bg-brand-pink border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -107,7 +107,7 @@
                         {% include 'core/partials/share/card_full.html' with header_bg="bg-brand-green" vibe_bg_1="bg-brand-yellow" vibe_bg_2="bg-brand-cyan" stat_bg="bg-brand-cyan" genre_bg="bg-brand-orange" author_bg="bg-brand-yellow" mainstream_bg="bg-brand-pink" type_bg_1="bg-brand-green" type_bg_2="bg-brand-cyan" type_bg_3="bg-brand-orange" %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardFullNeonPicnic, 'bibliotype-full.png')"
+                        @click="shareImage($refs.cardFullNeonPicnic, 'bibliotype-full.png', 'full_neon_picnic')"
                         type="button"
                         class="bg-brand-green border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -120,7 +120,7 @@
                         {% include 'core/partials/share/card_full.html' with header_bg="bg-brand-cyan" vibe_bg_1="bg-brand-pink" vibe_bg_2="bg-brand-orange" stat_bg="bg-brand-pink" genre_bg="bg-brand-cyan" author_bg="bg-brand-orange" mainstream_bg="bg-brand-orange" type_bg_1="bg-brand-pink" type_bg_2="bg-brand-cyan" type_bg_3="bg-brand-orange" %}
                     </div>
                     <button
-                        @click="shareImage($refs.cardFullMiami, 'bibliotype-full.png')"
+                        @click="shareImage($refs.cardFullMiami, 'bibliotype-full.png', 'full_miami_vice')"
                         type="button"
                         class="bg-brand-orange border-brand-text shadow-neo-sm mt-2 w-full cursor-pointer border-2 px-4 py-2 font-bold uppercase transition-all duration-150 ease-in-out active:translate-x-0.5 active:translate-y-0.5 hover:translate-x-px hover:translate-y-px neo-3d-sm hover:shadow-neo-xs active:shadow-none"
                     >
@@ -191,7 +191,9 @@
             shareModalOpen: false,
             shareButtonLabel: (navigator.canShare && navigator.canShare({ files: [new File([""], "t.png", { type: "image/png" })] })) ? "Share" : "Download",
 
-            async shareImage(cardEl, filename) {
+            async shareImage(cardEl, filename, card) {
+                window.posthog?.capture?.("share_clicked", { card, method: this.shareButtonLabel.toLowerCase() });
+
                 if (typeof htmlToImage === "undefined") {
                     console.error("html-to-image not loaded");
                     return;

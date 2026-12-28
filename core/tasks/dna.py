@@ -9,7 +9,6 @@ from django.contrib.auth.models import User
 
 from ..analytics.events import (
     track_anonymous_dna_claimed,
-    track_anonymous_dna_generated,
     track_dna_generation_completed,
     track_dna_generation_failed,
     track_dna_generation_started,
@@ -261,15 +260,6 @@ def generate_reading_dna_task(self, csv_file_content: str, user_id: int | None, 
         reader_type = result_data.get("reader_type")
 
         if not user:
-            # Track anonymous DNA generated
-            track_anonymous_dna_generated(
-                task_id=task_id,
-                session_key=session_key,
-                books_count=books_count,
-                processing_time=processing_time,
-                reader_type=reader_type,
-            )
-
             if self.request.id:
                 from ..cache_utils import DNA_CACHE_TTL, safe_cache_set
 

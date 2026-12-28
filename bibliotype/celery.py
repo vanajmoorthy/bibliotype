@@ -18,7 +18,13 @@ app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
 
 
-from celery.signals import celeryd_after_setup, task_failure  # noqa: E402
+from celery.signals import (  # noqa: E402
+    before_task_publish,
+    celeryd_after_setup,
+    task_failure,
+    task_postrun,
+    task_prerun,
+)
 
 
 @task_failure.connect
@@ -42,6 +48,31 @@ def _capture_task_failure(sender=None, task_id=None, exception=None, einfo=None,
     except Exception:
         # Tracking must never mask the original task failure.
         pass
+
+
+# A task queued by a bulk run is itself bulk, including retries and the tasks it
+# queues in turn. The tag travels as a message header rather than an argument so
+# task signatures stay the same across a deploy.
+@before_task_publish.connect
+def _tag_bulk_task(headers=None, **kwargs):
+    from core.analytics.posthog_client import is_bulk_run
+
+    if headers is not None and is_bulk_run():
+        headers["is_bulk"] = True
+
+
+@task_prerun.connect
+def _enter_bulk_task(task=None, **kwargs):
+    from core.analytics.posthog_client import set_running_bulk_task
+
+    set_running_bulk_task(bool(getattr(task.request, "is_bulk", False)))
+
+
+@task_postrun.connect
+def _leave_bulk_task(**kwargs):
+    from core.analytics.posthog_client import set_running_bulk_task
+
+    set_running_bulk_task(False)
 
 
 @celeryd_after_setup.connect

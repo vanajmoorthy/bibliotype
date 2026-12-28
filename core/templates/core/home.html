@@ -124,9 +124,11 @@
                       action="{% url 'core:upload' %}"
                       method="post"
                       enctype="multipart/form-data"
-                      @submit.prevent="isUploading = true; setTimeout(() => $refs.uploadForm.submit(), 50)"
+                      @submit.prevent="isUploading = true; $refs.posthogId.value = window.posthog?.get_distinct_id?.() || ''; window.posthog?.createPersonProfile?.(); setTimeout(() => $refs.uploadForm.submit(), 50)"
                       x-ref="uploadForm">
                     {% csrf_token %}
+                    {# Links the server's events to this browser's visit, so uploads can be traced to a referrer #}
+                    <input type="hidden" name="posthog_id" x-ref="posthogId" />
                     <div class="border-brand-text shadow-neo relative mt-8 border-2 bg-white p-6 transition-all duration-300"
                          :class="{ 'border-dashed border-4 bg-brand-cyan/20': isDragging }"
                          @dragover.prevent="isDragging = true"

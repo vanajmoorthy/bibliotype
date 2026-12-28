@@ -10,7 +10,6 @@ from django.utils.safestring import mark_safe
 from ..analytics.events import (
     track_anonymous_dna_displayed,
     track_dna_displayed,
-    track_public_profile_viewed,
     track_recommendation_error,
     track_recommendations_displayed,
     track_recommendations_generated,
@@ -256,24 +255,20 @@ def public_profile_view(request, username):
                 )
                 recommendations = []  # Continue with empty recommendations
 
-        # Track public profile viewed
-        profile_dna = profile.dna_data or {}
-        track_public_profile_viewed(
-            profile_username=profile_user.username,
-            profile_user_id=profile_user.id,
-            viewer_is_authenticated=request.user.is_authenticated,
-            viewer_is_owner=is_owner,
-            viewer_user_id=request.user.id if request.user.is_authenticated else None,
-            viewer_session_id=request.session.session_key if not request.user.is_authenticated else None,
-            profile_reader_type=profile.reader_type or profile_dna.get("reader_type"),
-            profile_books_count=profile_dna.get("user_stats", {}).get("total_books_read"),
-        )
-
         enriched_dna = _enrich_dna_for_display(profile.dna_data)
 
         context = {
             "dna": enriched_dna,
             "profile_user": profile_user,
+            "profile_view_event": {
+                "profile_username": profile_user.username,
+                "profile_user_id": profile_user.id,
+                "viewer_type": (
+                    "owner" if is_owner else "authenticated" if request.user.is_authenticated else "anonymous"
+                ),
+                "profile_reader_type": profile.reader_type or profile.dna_data.get("reader_type"),
+                "profile_books_count": profile.dna_data.get("user_stats", {}).get("total_books_read"),
+            },
             "title": title,
             "heading_name": heading_name,
             "recommendations": recommendations,
