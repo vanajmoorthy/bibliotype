@@ -22,6 +22,38 @@ STORYGRAPH_TO_GOODREADS = {
 GOODREADS_REQUIRED_COLUMNS = ("Title", "Author", "Exclusive Shelf")
 STORYGRAPH_REQUIRED_COLUMNS = ("Title", "Authors", "Read Status", "Star Rating")
 
+# Text columns from either export. Without an explicit dtype pandas infers
+# float64 for a column that is entirely blank or numeric: later .str access
+# raises AttributeError, and all-digit ISBNs become "9780306406157.0" or lose
+# their leading zero. Blank cells still come through as NaN.
+TEXT_COLUMNS = (
+    "Title",
+    "Author",
+    "Authors",
+    "Exclusive Shelf",
+    "Read Status",
+    "My Review",
+    "Review",
+    "Bookshelves",
+    "Tags",
+    "Moods",
+    "Pace",
+    "Publisher",
+    "ISBN/UID",
+    "ISBN13",
+)
+
+
+def read_export_csv(source, **kwargs):
+    """pd.read_csv for a Goodreads/StoryGraph export, with text columns always read as strings."""
+    return pd.read_csv(source, dtype={col: str for col in TEXT_COLUMNS}, **kwargs)
+
+
+def has_identifiable_book(df):
+    """Whether any row has both a title and an author, the minimum the book sync can store."""
+    has_title, has_author = (df[col].fillna("").str.strip().ne("") for col in ("Title", "Author"))
+    return bool((has_title & has_author).any())
+
 
 class CSVValidationError(ValueError):
     """A problem with the uploaded CSV whose message is safe to show the user."""

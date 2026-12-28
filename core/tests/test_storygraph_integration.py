@@ -148,6 +148,56 @@ class StoryGraphUploadFlowTests(PipelineTestCase):
         self.assertEqual(pace["fast"], 1)
         self.assertEqual(pace["medium"], 1)
 
+    def test_blank_pace_and_moods_columns_still_generate_dna(self):
+        """An all-blank Pace column must not be inferred as float and crash on .str."""
+        self._upload(
+            [
+                _sg_row("A", "A1", isbn="9780000005001", pace=""),
+                _sg_row("B", "A2", isbn="9780000005002", pace=""),
+            ]
+        )
+
+        self.user.refresh_from_db()
+        dna = self.user.userprofile.dna_data
+        self.assertEqual(dna["user_stats"]["total_books_read"], 2)
+        self.assertEqual(dna["pace_distribution"], [])
+        self.assertEqual(dna["mood_distribution"], [])
+
+    def test_numeric_text_columns_still_generate_dna(self):
+        """Libraries whose titles, authors and reviews are all numeric keep them as text."""
+        header = "Title,Authors,Read Status,Star Rating,Review"
+        rows = ["1984,1001,read,5.0,10", "2666,1002,read,4.0,9"]
+        csv_file = SimpleUploadedFile(
+            "storygraph.csv", "\n".join([header, *rows]).encode("utf-8"), content_type="text/csv"
+        )
+        self.client.post(reverse("core:upload"), {"csv_file": csv_file})
+
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.userprofile.dna_data["user_stats"]["total_books_read"], 2)
+        self.assertTrue(Book.objects.filter(title="1984", author__name="1001").exists())
+
+    def test_all_digit_isbn_column_with_a_blank_keeps_its_isbns(self):
+        """Inferred as float, 9780306406157 would become an unusable "9780306406157.0"."""
+        self._upload(
+            [
+                _sg_row("A", "A1", isbn="9780306406157"),
+                _sg_row("B", "A2", isbn="0140328726"),
+                _sg_row("C", "A3", isbn=""),
+            ]
+        )
+
+        self.assertEqual(Book.objects.get(title="A").isbn13, "9780306406157")
+        self.assertEqual(Book.objects.get(title="B").isbn13, "9780140328721")
+
+    def test_file_without_authors_is_rejected_and_keeps_the_library(self):
+        """Nothing in it can be synced, so it must not clear the existing books as stale."""
+        self._upload([_sg_row("A", "A1", isbn="9780000006001"), _sg_row("B", "A2", isbn="9780000006002")])
+        self._upload([_sg_row("C", ""), _sg_row("D", " ")])
+
+        self.assertEqual(UserBook.objects.filter(user=self.user).count(), 2)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.userprofile.dna_data["user_stats"]["total_books_read"], 2)
+
     def test_storygraph_read_count_drives_comfort_rereader(self):
         """Read Count > 1 contributes 3 points per reread to Comfort Rereader."""
         self._upload(
