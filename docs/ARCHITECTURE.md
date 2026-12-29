@@ -125,7 +125,7 @@ The highest score wins. If no type reaches `MIN_WINNING_SCORE` (30), the user is
 | **Non-Fiction Ninja** | Share tagged non-fiction, memoir, true crime, essays, classic nonfiction, nature or social science. |
 | **Philosophical Philomath** | Share tagged philosophy. |
 | **Self Help Scholar** | Share tagged self-help. |
-| **Author Loyalist** | Largest single-author share of unique (title, author) rows, with author names normalised. |
+| **Author Acolyte** | Largest single-author share of unique (title, author) rows, with author names normalised. |
 | **Tome Tussler** | Share of books over 490 pages. |
 | **Novella Navigator** | Share of books under 200 pages. |
 | **Classics Collector** | Share of books published before 1970. |

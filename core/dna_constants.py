@@ -102,7 +102,7 @@ READER_TYPE_DESCRIPTIONS = {
         "You devour books at an extraordinary pace. With over 40 books a year under your belt, reading isn't just a hobby — it's a way of life.",
         "Your reading velocity is remarkable. You tear through books at a rate most readers can only dream of.",
     ],
-    "Author Loyalist": [
+    "Author Acolyte": [
         "When you find an author you love, you commit. A striking share of your library comes from a single writer's pen.",
         "You don't just read books — you follow careers. One author's name appears on your shelves again and again.",
         "Completionist energy: your reading history shows deep devotion to one author's entire body of work.",
@@ -179,7 +179,7 @@ READER_TYPE_THRESHOLDS = {
     "Non-Fiction Ninja":       (0.15, 0.50),
     "Philosophical Philomath": (0.05, 0.25),
     "Self Help Scholar":       (0.08, 0.30),
-    "Author Loyalist":         (0.12, 0.35),   # largest single-author share; wins at ~19%
+    "Author Acolyte":          (0.12, 0.35),   # largest single-author share; wins at ~19%
     "Tome Tussler":            (0.08, 0.45),
     "Novella Navigator":       (0.08, 0.45),
     "Classics Collector":      (0.15, 0.45),   # floor raised: 15%+ pre-1970 needed
@@ -197,7 +197,7 @@ READER_TYPE_TIEBREAK_ORDER = [
     "Philosophical Philomath",
     "Self Help Scholar",
     "Comfort Rereader",
-    "Author Loyalist",
+    "Author Acolyte",
     "Series Slayer",
     "Novella Navigator",
     "Tome Tussler",
@@ -235,7 +235,8 @@ READER_TYPE_COLORS = {
     "Social Savant":           "cyan",    # retired type — legacy mapping for stored profiles
     "Novella Navigator":       "cyan",
     "Nature Nut Case":         "green",   # retired type — legacy mapping for stored profiles
-    "Author Loyalist":         "green",
+    "Author Acolyte":          "green",
+    "Author Loyalist":         "green",   # legacy name mapping
     "Self Help Scholar":       "green",
     "Small Press Supporter":   "green",
     "Budding Reader":          "green",

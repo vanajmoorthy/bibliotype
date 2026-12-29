@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 _SERIES_RE = re.compile(r"\(.*#\d", re.IGNORECASE)
 
 # Normalized author names that indicate "no real single author" — never count
-# toward Author Loyalist (anthologies, folk tales, uncredited works).
+# toward Author Acolyte (anthologies, folk tales, uncredited works).
 _GENERIC_AUTHOR_NAMES = frozenset({"anonymous", "various", "variousauthors", "unknown"})
 
 
@@ -246,7 +246,7 @@ def assign_reader_type(
         A = len(author_names)
         if A >= MIN_SIGNAL_BOOKS:
             top_author_share = int(author_names.value_counts().iloc[0]) / A
-            scores["Author Loyalist"] = score_ramp(top_author_share, *READER_TYPE_THRESHOLDS["Author Loyalist"])
+            scores["Author Acolyte"] = score_ramp(top_author_share, *READER_TYPE_THRESHOLDS["Author Acolyte"])
 
     # Reread + series types (share of the whole library)
     if L >= MIN_SIGNAL_BOOKS:
