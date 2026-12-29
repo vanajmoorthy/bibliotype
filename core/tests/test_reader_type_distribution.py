@@ -2,7 +2,7 @@
 Validation harness for the normalized reader-type scorer.
 
 Nature Nut Case and Social Savant were retired (they never won the realistic
-corpus); their genres now feed Non-Fiction Ninja. Author Loyalist (largest
+corpus); their genres now feed Non-Fiction Ninja. Author Acolyte (largest
 single-author share) was added in their place — 19 active types plus the
 Eclectic Reader fallback (10+ books) and Budding Reader fallback (under 10).
 
@@ -59,7 +59,7 @@ def gr_row(
 ):
     """Return a dict of Goodreads-schema columns used by assign_reader_type.
 
-    author=None keeps the book out of the Author Loyalist denominator, so
+    author=None keeps the book out of the Author Acolyte denominator, so
     libraries that don't set authors can never trigger that type.
     """
     return {
@@ -187,7 +187,7 @@ def typed_library(reader_type, n=90, seed=0):
                           genre, {"publish_year": 2014, "publisher": _MAINSTREAM}))
         return build_library(specs)
 
-    elif reader_type == "Author Loyalist":
+    elif reader_type == "Author Acolyte":
         # 40% of books by one author → score_ramp(0.40, 0.12, 0.35) = 100
         # Distinct authors + no genres elsewhere so nothing else fires.
         specs = []
@@ -374,7 +374,7 @@ class ReaderTypeDistributionTests(TestCase):
         specs = []
 
         # Author pool: ~10% of libraries are "author-loyal" (one author picked
-        # ~25% of the time on top of the uniform pool) so Author Loyalist
+        # ~25% of the time on top of the uniform pool) so Author Acolyte
         # participates in the corpus; the rest spread across 30 authors.
         author_pool = [f"Author {seed}_{k}" for k in range(30)]
         loyal_bias = 0.25 if rng.random() < 0.10 else 0.0
@@ -682,7 +682,7 @@ class ReaderTypeSparseDataGuardsTests(TestCase):
 
 
 class ReaderTypeAuthorLoyalistTests(TestCase):
-    """Author Loyalist signal hygiene: reread dedup, name normalization, generic authors."""
+    """Author Acolyte signal hygiene: reread dedup, name normalization, generic authors."""
 
     def test_reread_duplicate_rows_do_not_inflate_share(self):
         """A single book logged 15 times (StoryGraph-style reread rows) is one authored book."""
@@ -699,7 +699,7 @@ class ReaderTypeAuthorLoyalistTests(TestCase):
         df, enriched, genre_sets = build_library(specs)
         _, scores = assign_reader_type(df, enriched, genre_sets)
         # Raw rows would give 15/45 = 33% (score 100); deduped it's 1/31 → below floor
-        self.assertEqual(scores.get("Author Loyalist", 0), 0)
+        self.assertEqual(scores.get("Author Acolyte", 0), 0)
 
     def test_author_name_variants_merge_via_normalization(self):
         """Spelling variants of one author count together, matching DB dedup semantics."""
@@ -716,7 +716,7 @@ class ReaderTypeAuthorLoyalistTests(TestCase):
         df, enriched, genre_sets = build_library(specs)
         _, scores = assign_reader_type(df, enriched, genre_sets)
         # Merged share 12/60 = 20% → score 35; unmerged would be 6/60 = 10% → 0
-        self.assertGreaterEqual(scores.get("Author Loyalist", 0), MIN_WINNING_SCORE)
+        self.assertGreaterEqual(scores.get("Author Acolyte", 0), MIN_WINNING_SCORE)
 
     def test_generic_authors_do_not_count_as_loyalty(self):
         """'Anonymous'/'Various' books are excluded from the loyalty signal entirely."""
@@ -728,7 +728,7 @@ class ReaderTypeAuthorLoyalistTests(TestCase):
         df, enriched, genre_sets = build_library(specs)
         _, scores = assign_reader_type(df, enriched, genre_sets)
         # Without the filter 12/40 = 30% would score 78 and win
-        self.assertEqual(scores.get("Author Loyalist", 0), 0)
+        self.assertEqual(scores.get("Author Acolyte", 0), 0)
 
 
 class ReaderTypeRealCSVRegressionTests(TestCase):
@@ -813,7 +813,7 @@ class ReaderTypeRealCSVRegressionTests(TestCase):
         are valid outcomes for these libraries since the genre stubs are sparse.
         """
         plausible = {"Fantasy Fanatic", "Series Slayer", "Comfort Rereader",
-                     "Modern Maverick", "Eclectic Reader", "Author Loyalist"}
+                     "Modern Maverick", "Eclectic Reader", "Author Acolyte"}
         for i in range(1, 4):
             filename = f"goodreads_library_export synthetic_sf_fan{i}.csv"
             winner, scores = self._run_fixture(filename)
@@ -833,7 +833,7 @@ class ReaderTypeRealCSVRegressionTests(TestCase):
         """
         plausible = {"Literary Luminary", "Modern Maverick", "Eclectic Reader",
                      "Versatile Valedictorian", "Classics Collector", "Comfort Rereader",
-                     "Series Slayer", "Novella Navigator", "History Hound", "Author Loyalist"}
+                     "Series Slayer", "Novella Navigator", "History Hound", "Author Acolyte"}
         for i in range(1, 4):
             filename = f"goodreads_library_export synthetic_lit_fiction{i}.csv"
             winner, scores = self._run_fixture(filename)
@@ -851,7 +851,7 @@ class ReaderTypeRealCSVRegressionTests(TestCase):
         plausible = {"Eclectic Reader", "Versatile Valedictorian", "Modern Maverick",
                      "Small Press Supporter", "Comfort Rereader", "Series Slayer",
                      "Novella Navigator", "History Hound", "Classics Collector",
-                     "Author Loyalist"}
+                     "Author Acolyte"}
         for suffix in ["1", "2", "3", "1_modified", "2_modified", "3_modified",
                        "4_modified", "5_modified"]:
             filename = f"goodreads_library_export synthetic_eclectic{suffix}.csv"

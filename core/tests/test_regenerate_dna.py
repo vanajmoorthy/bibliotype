@@ -28,7 +28,7 @@ class RegenerateDnaGenreCanonicalizationTests(TestCase):
         profile.dna_data = {"reader_type": "Eclectic Reader", "user_stats": {}}
         profile.save()
 
-        # Distinct authors per book so Author Loyalist can't tie Literary Luminary
+        # Distinct authors per book so Author Acolyte can't tie Literary Luminary
         classics = Genre.objects.create(name="classics")  # pre-rename Genre row
         for i in range(12):
             author = Author.objects.create(name=f"Old Vocab Author {i}")

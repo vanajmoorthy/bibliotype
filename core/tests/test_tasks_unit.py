@@ -35,7 +35,7 @@ class TaskUnitTests(TestCase):
         Uses 10 books (meeting MIN_SIGNAL_BOOKS threshold) all in fantasy genres,
         so Fantasy Fanatic reaches 100% genre share and scores 100.
         """
-        # Distinct authors per book so Author Loyalist can't tie Fantasy Fanatic
+        # Distinct authors per book so Author Acolyte can't tie Fantasy Fanatic
         rows = "\n".join(
             [f"Book {i} (The Series, #{i}),Author {i},read,300" for i in range(10)]
         )
