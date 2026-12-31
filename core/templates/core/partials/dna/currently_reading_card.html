@@ -5,8 +5,9 @@
             We found {{ dna.currently_reading_count }} book{{ dna.currently_reading_count|pluralize }} on {{ pronoun_pos|default:"your" }} currently-reading shelf. Here are the most recent
         </p>
         {% if dna.currently_reading_books %}
+            {# overflow-y-hidden: books waiting to fade up sit 20px low, which would make the row scroll vertically #}
             <div
-                class="flex gap-6 overflow-x-auto pb-2 md:grid {% if dna.currently_reading_books|length == 1 %}md:max-w-[10rem] md:mx-auto md:grid-cols-1{% elif dna.currently_reading_books|length == 2 %}md:max-w-sm md:mx-auto md:grid-cols-2{% else %}md:grid-cols-3{% endif %} md:overflow-x-visible md:pb-0"
+                class="flex gap-6 overflow-x-auto overflow-y-hidden pb-2 md:grid {% if dna.currently_reading_books|length == 1 %}md:max-w-[10rem] md:mx-auto md:grid-cols-1{% elif dna.currently_reading_books|length == 2 %}md:max-w-sm md:mx-auto md:grid-cols-2{% else %}md:grid-cols-3{% endif %} md:overflow-visible md:pb-0"
             >
                 {% for book in dna.currently_reading_books %}
                     <div class="scroll-fade-up flex w-32 shrink-0 flex-col items-center text-center md:w-auto md:shrink" style="transition-delay: {{ forloop.counter0 }}50ms" x-data="{ imgFailed: false, imgLoaded: false }">

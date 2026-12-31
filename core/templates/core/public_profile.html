@@ -124,7 +124,7 @@
                     </div>
                 {% endif %}
                 {% include 'core/partials/dna/controversial_ratings_card.html' with controversial_title='Most Controversial Ratings' pronoun_pos="their" pronoun_sub="them" %}
-                {% include 'core/partials/dna/currently_reading_card.html' with pronoun_sub="they're" %}
+                {% include 'core/partials/dna/currently_reading_card.html' with pronoun_pos="their" %}
 
                 {% if recommendations %}
                     {% with name=profile_user.first_name|default:profile_user.username %}
