@@ -11,7 +11,7 @@
     {% if dna.bibliotype_percentiles %}
         {% url 'core:methodology' as methodology_url %}
         <div
-            class="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 md:pb-0"
+            class="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 md:pb-0 max-[359px]:*:min-w-[95%]"
         >
             {# Every poster gets pt-5 while any banner shows: the overlay may graze the top of the label line, but the labels stay level. #}
             <!-- Poster: book length -->
