@@ -38,13 +38,12 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 
-from core.seed_names import seed_identity
+from core.seed_names import SEED_EMAIL_DOMAIN, seed_identity
 from core.services.dna import calculate_full_dna
 
 MANIFEST_PATH = Path(settings.BASE_DIR) / "core" / "seed_data" / "github_exports_manifest.json"
 DEFAULT_CSV_DIR = "csv/github_exports"
 EMAIL_PREFIX = "seed_"
-SEED_EMAIL_DOMAIN = "seed.bibliotype.invalid"
 # Mirrors the cap in core.tasks.generate_reading_dna_task / core.views.MAX_UPLOAD_ROWS.
 MAX_ROWS = 50000
 DOWNLOAD_TIMEOUT_SECONDS = 30

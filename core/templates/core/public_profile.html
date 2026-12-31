@@ -14,6 +14,8 @@
     reading statistics
 {% endblock %}
 
+{% block seo_robots %}{% if is_seed_profile %}noindex{% else %}{{ block.super }}{% endif %}{% endblock %}
+
 {% block og_title %}{{ title }}{% endblock %}
 
 {% block og_description %}{% if dna %}
@@ -109,7 +111,9 @@
                 </div>
 
                 {% include 'core/partials/dna/top_genres_authors_row.html' with use_rainbow=True pronoun_pos="their" %}
-                {% include 'core/partials/dna/review_analysis_card.html' %}
+                {% if not is_seed_profile %}
+                    {% include 'core/partials/dna/review_analysis_card.html' %}
+                {% endif %}
 
                 {% if dna.fiction_nonfiction_split or dna.longest_book %}
                     <div class="grid grid-cols-1 gap-8 md:grid-cols-2">

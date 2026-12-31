@@ -12,6 +12,8 @@ Handles follow the signup form's rules: lowercase, at most 15 characters.
 import hashlib
 
 MAX_USERNAME_LENGTH = 15
+# Seeded users have no model flag: this email domain is what identifies them.
+SEED_EMAIL_DOMAIN = "seed.bibliotype.invalid"
 
 # fmt: off
 FIRST_NAMES = [
@@ -31,6 +33,11 @@ LAST_NAMES = [
     "Hale", "Iyer", "Byrne", "Castro", "Ellis", "Nakamura", "Reid", "Bauer", "Chen", "Foster",
 ]
 # fmt: on
+
+
+def is_seed_user(user):
+    """True for accounts created by `seed_from_exports` rather than by a signup."""
+    return user.email.endswith(f"@{SEED_EMAIL_DOMAIN}")
 
 
 def _candidates(key):
