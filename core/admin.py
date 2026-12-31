@@ -26,7 +26,7 @@ from .services.anonymization_service import _key_hash
 logger = logging.getLogger(__name__)
 
 # ──────────────────────────────────────────────
-# User Admin (add ID column)
+# User Admin (add ID and join date, newest first)
 # ──────────────────────────────────────────────
 
 admin.site.unregister(User)
@@ -34,7 +34,8 @@ admin.site.unregister(User)
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    list_display = ("id", "username", "email", "is_staff")
+    list_display = ("id", "username", "email", "date_joined", "is_staff")
+    ordering = ("-date_joined", "-id")
 
 
 # ──────────────────────────────────────────────
