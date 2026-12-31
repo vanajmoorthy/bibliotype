@@ -22,6 +22,10 @@
             "#fe9393",
         ];
 
+        // The 4px offset shadow (tailwind/input.css) is a CSS filter on the canvas, and iOS
+        // Safari clips it at the canvas edge. Keep that strip free so it lands inside.
+        const shadowPadding = { right: 5, bottom: 5 };
+
         // Live-enrichment state: chart instances are captured on creation so the
         // enrichment poller can call chart.update() (no teardown), and the data
         // sources are mutable so a chart created lazily AFTER an update still
@@ -139,6 +143,7 @@
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        layout: { padding: shadowPadding },
                         animation: {
                             animateRotate: true,
                             animateScale: true,
@@ -182,6 +187,7 @@
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        layout: { padding: shadowPadding },
                         animation: {
                             animateRotate: true,
                             animateScale: true,
@@ -249,6 +255,7 @@
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        layout: { padding: shadowPadding },
                         animation: {
                             animateRotate: true,
                             animateScale: true,
