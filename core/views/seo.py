@@ -34,13 +34,16 @@ def sitemap_xml_view(request):
     from django.utils import timezone
 
     from ..models import UserProfile
+    from ..seed_names import SEED_EMAIL_DOMAIN
 
     base_url = f"{request.scheme}://{request.get_host()}"
     today = timezone.now().strftime("%Y-%m-%d")
 
     # Limit to the 1000 most recently updated public profiles; fetch only the columns we render.
+    # Seed users are real people's exports under invented names, so search engines shouldn't list them.
     public_profiles = (
         UserProfile.objects.filter(is_public=True, dna_data__isnull=False)
+        .exclude(user__email__endswith=f"@{SEED_EMAIL_DOMAIN}")
         .order_by("-last_updated")
         .values_list("user__username", "recommendations_generated_at")[:1000]
     )

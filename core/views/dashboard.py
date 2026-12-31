@@ -15,6 +15,7 @@ from ..analytics.events import (
     track_recommendations_generated,
 )
 from ..cache_utils import safe_cache_add
+from ..seed_names import is_seed_user
 from ._enrichment_stats import _compute_enrichment_progress
 from ._helpers import (
     _enrich_dna_for_display,
@@ -259,6 +260,9 @@ def public_profile_view(request, username):
 
         context = {
             "dna": enriched_dna,
+            # Seed users are real people's exports under invented names: the template keeps
+            # their written reviews off the page and the page out of search engines.
+            "is_seed_profile": is_seed_user(profile_user),
             "profile_user": profile_user,
             "profile_view_event": {
                 "profile_username": profile_user.username,
